@@ -258,6 +258,7 @@ def extract_disc_features(arr, spacing_zyx, disc_label, body_post_y, body_ant_y)
     bulge_mm_per_xz = []
     canal_encroach_count = 0
     canal_eval_count = 0
+    canal_margin_mm_per_xz = []  # 每個有脊椎管參考的欄位：disc 後緣 - 脊椎管前緣（mm，可為負）
     disc_y_extent_per_xz = []
     depths = []
 
@@ -283,7 +284,9 @@ def extract_disc_features(arr, spacing_zyx, disc_label, body_post_y, body_ant_y)
             if canal_ys.size:
                 canal_eval_count += 1
                 canal_anterior_y = canal_ys.min()
-                if disc_post_y >= canal_anterior_y:
+                margin_mm = (disc_post_y - canal_anterior_y) * sy
+                canal_margin_mm_per_xz.append(margin_mm)
+                if margin_mm >= 0:
                     canal_encroach_count += 1
 
     if not bulge_mm_per_xz:
@@ -305,6 +308,25 @@ def extract_disc_features(arr, spacing_zyx, disc_label, body_post_y, body_ant_y)
         canal_encroach_count / canal_eval_count if canal_eval_count else np.nan
     )
 
+    # 脊椎管壓迫深度（連續值，取代 canal_encroach_frac 只看「有沒有壓迫」）：
+    # disc 後緣 - 脊椎管前緣，margin > 0 代表已經壓到脊椎管，margin < 0 代表還有安全
+    # 距離（最大值趨近 0 代表雖然沒壓到、但已經很靠近）。取每個有效欄位裡的最大值／
+    # 平均值，比 canal_encroach_frac 的二元判定（touch or not）更能反映壓迫的嚴重程度。
+    max_canal_encroach_mm = (
+        float(max(canal_margin_mm_per_xz)) if canal_margin_mm_per_xz else np.nan
+    )
+    mean_canal_encroach_mm = (
+        float(np.mean(canal_margin_mm_per_xz)) if canal_margin_mm_per_xz else np.nan
+    )
+
+    # 局部突出比例：有多少比例的 (x,z) 欄位突出量超過門檻。真正的 herniation
+    # （focal protrusion/extrusion）通常集中在少數欄位、局部突出明顯；單純退化造成的
+    # 瀰漫膨出（diffuse bulging）則是大範圍、低幅度地超出邊界。max_bulge_mm／
+    # mean_bulge_mm 本身無法區分「少數欄位突出很多」跟「大範圍都稍微突出」這兩種
+    # 不同的形態，這兩個比例特徵補上這個區別。
+    frac_bulge_gt2mm = float((bulge_arr > 2.0).mean())
+    frac_bulge_gt4mm = float((bulge_arr > 4.0).mean())
+
     return {
         "disc_height_mm": disc_height_mm,
         "disc_height_mm_raw_zextent": disc_height_mm_raw_zextent,
@@ -315,6 +337,10 @@ def extract_disc_features(arr, spacing_zyx, disc_label, body_post_y, body_ant_y)
         "asymmetry_mm": float(asymmetry_mm),
         "ap_depth_mm": ap_depth_mm,
         "canal_encroach_frac": canal_encroach_frac,
+        "max_canal_encroach_mm": max_canal_encroach_mm,
+        "mean_canal_encroach_mm": mean_canal_encroach_mm,
+        "frac_bulge_gt2mm": frac_bulge_gt2mm,
+        "frac_bulge_gt4mm": frac_bulge_gt4mm,
         "mean_disc_ap_extent_mm": float(np.mean(disc_y_extent_per_xz)),
         "n_xz_slices_with_disc": n,
     }
