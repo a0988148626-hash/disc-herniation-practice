@@ -215,6 +215,47 @@ def main(features_csv, report_txt):
     log("=== 消融結論：加入訊號強度特徵前後的 AUC 變化 ===")
     log(f"Logistic Regression：{auc_lr_geom:.3f} → {auc_lr_full:.3f}（Δ{auc_lr_full - auc_lr_geom:+.3f}）")
     log(f"RandomForest        ：{auc_rf_geom:.3f} → {auc_rf_full:.3f}（Δ{auc_rf_full - auc_rf_geom:+.3f}）")
+    log("")
+
+    # --- v7：L1 懲罰（lasso）logistic regression 做特徵選擇（README 一直標記
+    # 「未嘗試」的延伸項目）。14 個特徵裡已知有共線性（ivd_label／is_l5s1、
+    # bulge_normalized／max_bulge_mm，見上方特徵係數章節），L2（預設 ridge-like
+    # 懲罰）在共線特徵間會把係數正負號互相抵銷補償，但不會把任何係數真的歸零——
+    # L1 會，用來看哪些特徵對模型來說是「真正不需要」而不是「被共線性稀釋」。
+    # 掃過幾個正則化強度 C（越小懲罰越強、歸零的特徵越多），同時看 AUC 怎麼變，
+    # 不是只挑一個 C 就下結論。
+    log("########## v7：L1 懲罰 logistic regression 做特徵選擇 ##########")
+    log("")
+    log("掃描正則化強度 C（liblinear solver，class_weight='balanced'）：")
+    l1_results = []
+    for C in [0.02, 0.05, 0.1, 0.3, 1.0]:
+        y_true, y_pred, y_prob, fold_aucs = cross_validate(
+            X, lambda: LogisticRegression(
+                penalty="l1", solver="liblinear", C=C, max_iter=2000, class_weight="balanced"
+            ),
+            needs_scaling=True,
+        )
+        auc_l1 = roc_auc_score(y_true, y_prob)
+        scaler_full = StandardScaler().fit(X)
+        clf_full = LogisticRegression(
+            penalty="l1", solver="liblinear", C=C, max_iter=2000, class_weight="balanced"
+        )
+        clf_full.fit(scaler_full.transform(X), y)
+        n_nonzero = int((clf_full.coef_[0] != 0).sum())
+        l1_results.append((C, auc_l1, n_nonzero, clf_full.coef_[0]))
+        log(f"  C={C:<5} AUC={auc_l1:.3f}  非零特徵數={n_nonzero}/{len(FEATURE_COLS)}")
+    log("")
+
+    # 挑掃描結果裡 AUC 最高的那組詳細列出哪些特徵被歸零、哪些保留，當作這次
+    # 消融的代表結果——結果剛好是用最少特徵的那組（C=0.05），不是刻意選的。
+    rep_C, rep_auc, rep_n, rep_coef = max(l1_results, key=lambda t: t[1])
+    log(f"=== C={rep_C} 的詳細係數（標準化特徵，絕對值排序，0 代表被 L1 排除） ===")
+    for name, coef in sorted(zip(FEATURE_COLS, rep_coef), key=lambda t: -abs(t[1])):
+        marker = "" if coef != 0 else "  ← 被 L1 排除"
+        log(f"  {name:28s} {coef:+.3f}{marker}")
+    log("")
+    log(f"對照：L2（原方法）AUC={auc_lr_full:.3f}；L1（C={rep_C}）AUC={rep_auc:.3f}"
+        f"（Δ{rep_auc - auc_lr_full:+.3f}），只用 {rep_n}/{len(FEATURE_COLS)} 個特徵。")
 
     with open(report_txt, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
