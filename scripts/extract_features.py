@@ -33,7 +33,10 @@ than the true cortical margin on those particular slices (documented as a
 limitation in the README, not hidden).
 
 Usage:
-    python extract_features.py <masks_dir> <overview_csv> <gradings_csv> <output_csv>
+    python extract_features.py <masks_dir> <overview_csv> <gradings_csv> <output_csv> [images_dir]
+
+images_dir 是可選的第 5 個參數（v6 新增）：給定時會額外計算椎間盤訊號強度特徵
+（見 compute_signal_features），省略時完全不受影響，維持 v1-v5 只用遮罩幾何的行為。
 """
 import sys
 import csv
@@ -239,11 +242,50 @@ def compute_disc_true_thickness_mm(disc_mask, sy, sz, min_points=6):
     return float(np.median(thickness_vals)), float(np.median(tilt_angles_deg))
 
 
-def extract_disc_features(arr, spacing_zyx, disc_label, body_post_y, body_ant_y):
+def compute_signal_features(image_arr, disc_mask, canal_mask):
+    """v6：椎間盤訊號強度特徵（需要原始 MRI 影像，見 README「椎間盤訊號強度特徵」
+    一節）。T2 訊號強度下降／不均勻是退化椎間盤最經典的影像判讀依據之一（跟
+    Pfirrmann 分級直接相關），純遮罩幾何完全沒有用到這個資訊。
+
+    不同病人用的序列不同（t2 優先，部分退回 t1／t2_SPACE，見 pick_file_for_patient），
+    T1 跟 T2 的訊號對比機轉不同、不同掃描器的灰階尺度也不直接可比，所以不能直接拿
+    disc 內的原始灰階值跨病人比較。改用脊椎管（腦脊髓液，CSF，T2 上訊號極高且
+    相對穩定）當同一次掃描內的參考值做正規化，這是放射科評估 T2 訊號常用的做法。
+    `sequence_used` 已經是既有欄位，可以用來做 t2-only 的敏感度分析，誠實面對這個
+    跨序列可比性的限制（見 README）。
+
+    回傳 None 時代表這個切片範圍內脊椎管或椎間盤訊號值太少，無法計算（而不是
+    靜默回傳 NaN 混在其他正常數值裡）。"""
+    disc_vals = image_arr[disc_mask].astype(np.float64)
+    canal_vals = image_arr[canal_mask].astype(np.float64)
+    if disc_vals.size < 5 or canal_vals.size < 5:
+        return None
+
+    csf_signal = float(np.median(canal_vals))
+    disc_mean_signal = float(disc_vals.mean())
+    disc_std_signal = float(disc_vals.std())
+
+    return {
+        "disc_mean_signal": disc_mean_signal,
+        "disc_signal_std": disc_std_signal,
+        "disc_signal_cv": disc_std_signal / disc_mean_signal if disc_mean_signal else np.nan,
+        "csf_reference_signal": csf_signal,
+        "disc_signal_ratio_to_csf": disc_mean_signal / csf_signal if csf_signal else np.nan,
+        # 差值（disc - CSF）：檢查過這批影像的灰階值 min/max 在不同病人間呈現一致的
+        # -1000/3096 這組邊界（疑似資料集匯出流程誤套用了 CT 式的 rescale slope/
+        # intercept 到 MRI 上，不是真正的物理訊號強度，見 README），如果真的是常數
+        # 偏移，差值不受影響，比值會被扭曲——兩個都算，差值當作對偏移更穩健的對照。
+        "disc_signal_diff_from_csf": disc_mean_signal - csf_signal,
+    }
+
+
+def extract_disc_features(arr, spacing_zyx, disc_label, body_post_y, body_ant_y, image_arr=None):
     """arr: (z,y,x) label volume. spacing_zyx: (sz, sy, sx) mm/voxel.
     body_post_y / body_ant_y: precomputed (n_z, n_x) vertebral body border
-    maps from compute_vertebral_body_border_maps(). Returns a dict of
-    features, or None if the disc is not present in this volume."""
+    maps from compute_vertebral_body_border_maps(). image_arr: 同幾何的原始
+    MRI 灰階影像（v6 新增，見 compute_signal_features），省略時不計算訊號特徵
+    （保留舊版只用遮罩幾何的行為，向後相容）。Returns a dict of features,
+    or None if the disc is not present in this volume."""
     sz, sy, sx = spacing_zyx
     disc_mask = arr == disc_label
     canal_mask = arr == 100
@@ -327,7 +369,17 @@ def extract_disc_features(arr, spacing_zyx, disc_label, body_post_y, body_ant_y)
     frac_bulge_gt2mm = float((bulge_arr > 2.0).mean())
     frac_bulge_gt4mm = float((bulge_arr > 4.0).mean())
 
+    signal_feats = {}
+    if image_arr is not None:
+        result = compute_signal_features(image_arr, disc_mask, canal_mask)
+        signal_feats = result if result is not None else {
+            "disc_mean_signal": np.nan, "disc_signal_std": np.nan,
+            "disc_signal_cv": np.nan, "csf_reference_signal": np.nan,
+            "disc_signal_ratio_to_csf": np.nan, "disc_signal_diff_from_csf": np.nan,
+        }
+
     return {
+        **signal_feats,
         "disc_height_mm": disc_height_mm,
         "disc_height_mm_raw_zextent": disc_height_mm_raw_zextent,
         "disc_tilt_angle_deg": disc_tilt_angle_deg,
@@ -346,8 +398,9 @@ def extract_disc_features(arr, spacing_zyx, disc_label, body_post_y, body_ant_y)
     }
 
 
-def main(masks_dir, overview_csv, gradings_csv, output_csv):
+def main(masks_dir, overview_csv, gradings_csv, output_csv, images_dir=None):
     masks_dir = Path(masks_dir)
+    images_dir = Path(images_dir) if images_dir else None
 
     with open(gradings_csv, encoding="utf-8") as f:
         gradings = list(csv.DictReader(f))
@@ -370,16 +423,23 @@ def main(masks_dir, overview_csv, gradings_csv, output_csv):
                 continue
             arr, spacing_zyx = load_mask_array(mask_path)
             body_post_y, body_ant_y = compute_vertebral_body_border_maps(arr)
-            cache_patient[patient] = (arr, spacing_zyx, seq_used, body_post_y, body_ant_y)
+            image_arr = None
+            if images_dir is not None:
+                image_path = images_dir / f"{patient}_{seq_used}.mha"
+                if image_path.exists():
+                    img_arr_raw, _ = load_mask_array(image_path)
+                    if img_arr_raw.shape == arr.shape:
+                        image_arr = img_arr_raw
+            cache_patient[patient] = (arr, spacing_zyx, seq_used, body_post_y, body_ant_y, image_arr)
 
         entry = cache_patient[patient]
         if entry is None:
             missing_patients.append(patient)
             continue
-        arr, spacing_zyx, seq_used, body_post_y, body_ant_y = entry
+        arr, spacing_zyx, seq_used, body_post_y, body_ant_y, image_arr = entry
 
         disc_label = DISC_LABEL_BASE + ivd_label
-        feats = extract_disc_features(arr, spacing_zyx, disc_label, body_post_y, body_ant_y)
+        feats = extract_disc_features(arr, spacing_zyx, disc_label, body_post_y, body_ant_y, image_arr=image_arr)
         if feats is None:
             missing_disc_in_mask.append((patient, ivd_label))
             continue
@@ -413,4 +473,4 @@ def main(masks_dir, overview_csv, gradings_csv, output_csv):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:5])
+    main(*sys.argv[1:6])
