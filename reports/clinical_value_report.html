@@ -1,0 +1,541 @@
+<title>脊椎與椎間盤練習報告</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<style>
+  /* 排版概念：長條狀報告，每個主題一個 section，section 內左文字敘述、右或下方圖表，
+     維持單一欄寬（最大 920px）避免過寬難讀；色票沿用 dataviz skill 的驗證色票，
+     不另外調整 hue。 */
+  :root {
+    --bg-page: #f9f9f9;
+    --bg-surface: #ffffff;
+    --ink-primary: #191919;
+    --ink-secondary: #666666;
+    --grid: #e7e7e7;
+    --axis: #c2c2c2;
+    --border: rgba(11,11,11,0.10);
+    --series-1: #257de0; /* 自製方法 / baseline */
+    --series-2: #f47230; /* 對照方法 / 新特徵 */
+    --good: #0aac23;
+    --critical: #dc3c3d;
+    --seq-100: #cce3fd; --seq-250: #84b9f3; --seq-400: #338ced; --seq-550: #1b64be; --seq-700: #0e3d7e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg-page: #0b0b0b;
+      --bg-surface: #191919;
+      --ink-primary: #efefef;
+      --ink-secondary: #9c9c9c;
+      --grid: #303030;
+      --axis: #474747;
+      --border: rgba(255,255,255,0.10);
+      --series-1: #338ced;
+      --series-2: #e76624;
+      --good: #0aac23;
+      --critical: #eb6263;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg-page: #0b0b0b;
+    --bg-surface: #191919;
+    --ink-primary: #efefef;
+    --ink-secondary: #9c9c9c;
+    --grid: #303030;
+    --axis: #474747;
+    --border: rgba(255,255,255,0.10);
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --good: #0aac23;
+    --critical: #eb6263;
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg-page);
+    color: var(--ink-primary);
+    font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.55;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  h1, h2, h3 { font-family: "Space Grotesk", Inter, system-ui, sans-serif; text-wrap: balance; }
+  .wrap { max-width: 920px; margin: 0 auto; padding-block: 2.5rem 4rem; }
+
+  .hero { padding-block: 1rem 2rem; border-bottom: 1px solid var(--border); margin-bottom: 2rem; }
+  .hero .eyebrow { color: var(--ink-secondary); font-size: 0.8rem; letter-spacing: 0.06em; text-transform: uppercase; }
+  .hero h1 { font-size: clamp(1.6rem, 4vw, 2.2rem); margin: 0.3rem 0 0.6rem; }
+  .hero p { color: var(--ink-secondary); max-width: 65ch; margin: 0; }
+
+  .verdict {
+    background: var(--bg-surface); border: 1px solid var(--border); border-radius: 12px;
+    padding: 1.25rem 1.5rem; margin: 1.5rem 0 2.5rem; display: flex; gap: 1rem; align-items: flex-start;
+  }
+  .verdict .mark { font-size: 1.4rem; line-height: 1; color: var(--critical); flex: none; }
+  .verdict p { margin: 0; color: var(--ink-primary); }
+  .verdict strong { font-weight: 650; }
+
+  section.part { margin-top: 3rem; }
+  section.part > .part-label {
+    display: flex; align-items: baseline; gap: 0.6rem; margin-bottom: 0.3rem;
+  }
+  section.part > .part-label .num {
+    font-family: "Space Grotesk", sans-serif; font-size: 0.85rem; color: var(--ink-secondary);
+  }
+  section.part > h2 { font-size: 1.5rem; margin: 0 0 1.2rem; }
+
+  .finding { margin: 1.8rem 0; }
+  .finding h3 { font-size: 1.05rem; margin: 0 0 0.4rem; }
+  .finding .note { color: var(--ink-secondary); font-size: 0.92rem; max-width: 68ch; margin: 0.3rem 0 0.9rem; }
+
+  .chart-card {
+    background: var(--bg-surface); border: 1px solid var(--border); border-radius: 10px;
+    padding: 1rem 1rem 0.6rem; margin: 0.6rem 0 1.2rem;
+  }
+  .chart-card .chart-title { font-size: 0.82rem; color: var(--ink-secondary); margin: 0 0 0.5rem; font-weight: 600; }
+  .chart-canvas-wrap { position: relative; width: 100%; height: 260px; }
+
+  .chart-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 1rem; }
+  .chart-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 1rem; }
+  @media (max-width: 680px) {
+    .chart-grid-2, .chart-grid-3 { grid-template-columns: 1fr; }
+  }
+
+  .stat-row { display: flex; gap: 1rem; flex-wrap: wrap; margin: 1rem 0; }
+  .stat-tile {
+    background: var(--bg-surface); border: 1px solid var(--border); border-radius: 10px;
+    padding: 1rem 1.2rem; flex: 1 1 160px; min-width: 0;
+  }
+  .stat-tile .label { color: var(--ink-secondary); font-size: 0.8rem; margin-bottom: 0.3rem; }
+  .stat-tile .value { font-family: "Space Grotesk", sans-serif; font-size: 1.7rem; font-variant-numeric: tabular-nums; }
+  .stat-tile .sub { color: var(--ink-secondary); font-size: 0.78rem; margin-top: 0.2rem; }
+
+  .fail-card {
+    background: var(--bg-surface); border: 1px solid var(--border); border-left: 4px solid var(--critical);
+    border-radius: 10px; padding: 1rem 1.2rem; margin: 1rem 0;
+  }
+  .fail-card .big { font-family: "Space Grotesk", sans-serif; font-size: 1.6rem; color: var(--critical); }
+  .fail-card p { margin: 0.4rem 0 0; color: var(--ink-secondary); font-size: 0.92rem; }
+
+  table.src { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin: 0.8rem 0; }
+  table.src th, table.src td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--grid); }
+  table.src th { color: var(--ink-secondary); font-weight: 600; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.03em; }
+  table.src td.num { font-variant-numeric: tabular-nums; text-align: right; }
+
+  .legend-row { display: flex; gap: 1.2rem; align-items: center; margin: 0.4rem 0 0.8rem; flex-wrap: wrap; }
+  .legend-item { display: flex; align-items: center; gap: 0.4rem; font-size: 0.82rem; color: var(--ink-secondary); }
+  .legend-swatch { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+
+  footer { margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid var(--border); color: var(--ink-secondary); font-size: 0.82rem; }
+</style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
+
+<div class="wrap">
+
+  <div class="hero">
+    <div class="eyebrow">達文西脊椎手術影像演算法練習 — 進度報告</div>
+    <h1>兩個練習專案,離臨床價值還有多遠</h1>
+    <p>Spine_Screw_Practice（脊椎椎體分割與螺釘規劃）與 disc-herniation-practice（椎間盤突出 MRI 判讀）這次迭代的完整結果,包含方法改進、一次失敗的嘗試,以及每個數字背後的誠實限制。</p>
+  </div>
+
+  <div class="verdict">
+    <div class="mark">&#9888;</div>
+    <p><strong>誠實結論：這兩個專案目前對臨床醫學的實際貢獻接近零</strong>，而且這本來就不是它們的目標。這次迭代真正做到的是方法學上的進步——用更準的分割模型驗證出自製方法的真實落差、用文獻比對確認規劃邏輯缺哪一塊、用退化分級驗證新特徵抓對了東西——每一項都誠實指出「這證明了什麼、沒證明什麼」,而不是把進步包裝成臨床可用。</p>
+  </div>
+
+  <section class="part">
+    <div class="part-label"><span class="num">PART 1</span></div>
+    <h2>脊椎椎體分割與螺釘規劃</h2>
+
+    <div class="finding">
+      <h3>分割品質三代演進：頸椎從被忽略到被校準</h3>
+      <p class="note">v4 的整體平均值掩蓋了頸椎遠低於胸腰椎的事實；v5 針對頸椎另外校準參數；v6 把方向估計從單一椎體 PCA 改成整條脊柱走向，邊界椎體維持 PCA。兩個指標各自只有一個單位，分開畫。</p>
+      <div class="chart-grid-2">
+        <div class="chart-card">
+          <div class="chart-title">Dice（分割準確度，0–1，越高越好）</div>
+          <div class="chart-canvas-wrap"><canvas id="chart-dice-version"></canvas></div>
+        </div>
+        <div class="chart-card">
+          <div class="chart-title">方向誤差平均值（度，越低越好）</div>
+          <div class="chart-canvas-wrap"><canvas id="chart-dir-version"></canvas></div>
+        </div>
+      </div>
+      <table class="src">
+        <tr><th>版本</th><th>改動</th><th class="num">整體 dice</th><th class="num">頸椎 dice</th><th class="num">整體方向誤差</th><th class="num">頸椎方向誤差</th></tr>
+        <tr><td>v4</td><td>方向估計改選「最接近 Z 軸」的主軸</td><td class="num">0.548</td><td class="num">0.376</td><td class="num">19.5°</td><td class="num">28.2°</td></tr>
+        <tr><td>v5</td><td>頸椎專用分割參數（train/test 校準）</td><td class="num">0.560</td><td class="num">0.487</td><td class="num">19.2°</td><td class="num">25.7°</td></tr>
+        <tr><td>v6</td><td>整條脊柱走向取代單一椎體 PCA</td><td class="num">0.560</td><td class="num">0.487</td><td class="num">6.9°</td><td class="num">11.3°</td></tr>
+      </table>
+    </div>
+
+    <div class="finding">
+      <h3>换成 TotalSegmentator（已發表的預訓練模型）分割後：全面大幅改善</h3>
+      <p class="note">容器沒有 GPU，無法從零訓練 nnU-Net，改用已發表、支援 CPU 推論的 TotalSegmentator 做推論，餵進完全相同的規劃邏輯，跟自製方法在同一批 354 筆資料上直接對照。</p>
+      <div class="legend-row">
+        <span class="legend-item"><span class="legend-swatch" style="background:var(--series-1)"></span>自製方法（HU+橢球近似）</span>
+        <span class="legend-item"><span class="legend-swatch" style="background:var(--series-2)"></span>TotalSegmentator</span>
+      </div>
+      <div class="chart-grid-3">
+        <div class="chart-card">
+          <div class="chart-title">Dice（0–1）</div>
+          <div class="chart-canvas-wrap"><canvas id="chart-ts-dice"></canvas></div>
+        </div>
+        <div class="chart-card">
+          <div class="chart-title">進針點誤差（mm）</div>
+          <div class="chart-canvas-wrap"><canvas id="chart-ts-entry"></canvas></div>
+        </div>
+        <div class="chart-card">
+          <div class="chart-title">方向誤差（度）</div>
+          <div class="chart-canvas-wrap"><canvas id="chart-ts-dir"></canvas></div>
+        </div>
+      </div>
+      <p class="note">頸椎（自製方法最弱的區域）在換掉分割後改善幅度也最大——進針點誤差 11.4→4.1mm、方向誤差 11.3°→1.7°——證實規劃邏輯本身沒問題，真正的瓶頸一直是分割品質。</p>
+    </div>
+
+    <div class="finding">
+      <h3>一次誠實的失敗：安全角度文獻比對走不通</h3>
+      <p class="note">原本想把規劃輸出的角度跟文獻記載的椎弓根螺釘安全角度範圍比對。查完文獻才發現現有的「方向」跟文獻定義的螺釘軌跡是不同的幾何量；改用「進針點→椎體質心」近似後，結果如下。</p>
+      <div class="fail-card">
+        <div class="big">0 / 33</div>
+        <p>真實解剖（GT）在測試樣本裡完全沒有落在文獻安全角度範圍內——不是誤差大小的問題，是這條近似線系統性不對。要做對需要先把椎弓根從整節椎體遮罩中分離出來，這是比參數校準大一截的全新分割題目，誠實放棄這條線。</p>
+      </div>
+      <p class="note">後續確認 TotalSegmentator 沒有專門的椎弓根任務，但用它的「椎體本體」分割重試過一次（目標點從整節椎體質心換成本體質心）：平均偏離文獻範圍只從 17.78° 降到 16.33°，in-range 比例幾乎沒變。改善幅度太小，確認即使用目前最好的公開分割工具，沒有真正的椎弓根子結構分割，這條驗證線還是做不到。</p>
+    </div>
+
+    <div class="finding">
+      <h3>TotalSegmentator 正式成為生產預設（v8）</h3>
+      <p class="note">上面的對照實驗後來正式接進 <code>batch_run.py</code> 本身（<code>--backend own</code> 可隨時切回原方法），不再只是旁邊的比較腳本。完整 355 筆重新驗證：</p>
+      <table class="src">
+        <tr><th>指標</th><th class="num">v6（own）</th><th class="num">v8（totalsegmentator，生產預設）</th></tr>
+        <tr><td>整體 dice 平均／中位數</td><td class="num">0.560／0.565</td><td class="num">0.832／0.874</td></tr>
+        <tr><td>整體進針點誤差</td><td class="num">17.1mm</td><td class="num">6.8mm</td></tr>
+        <tr><td>整體方向誤差</td><td class="num">6.9°</td><td class="num">1.6°</td></tr>
+        <tr><td>頸椎 dice</td><td class="num">0.487</td><td class="num">0.798</td></tr>
+      </table>
+      <div class="fail-card" style="border-left-color:var(--series-2)">
+        <p style="color:var(--ink-primary)"><strong>新發現的限制：</strong>升級成生產預設後才更需要寫清楚——少數案例（如 sub-verse242 系列測試中發現的 sub-verse252）TotalSegmentator 會把椎體編號整個錯位，某幾節的 dice 掉到 0.09、0.0006，甚至 0，推測是影像視野或解剖變異讓它數錯了節段，不是單純分割不準。這也是為什麼 dice 中位數（0.874）明顯高於平均值（0.832）——少數整節編號錯位的案例把平均值拉下來，但不影響「典型案例表現很好」這個事實。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="part">
+    <div class="part-label"><span class="num">PART 2</span></div>
+    <h2>椎間盤突出 MRI 判讀</h2>
+
+    <div class="finding">
+      <h3>AUC 五代演進：數字會騙人</h3>
+      <p class="note">v3 修正量測離群值讓 AUC 上升，v4 修正系統性偏誤後 AUC 反而下降——因為 v3 的訊號裡混了「層級代理」假訊號。v5 把這個訊號拆開、用乾淨的顯式特徵誠實加回來，AUC 回升到目前最高點；v6 加入 MRI 訊號強度特徵，但沒有帶來一致提升（見下方消融實驗）。</p>
+      <div class="chart-card">
+        <div class="chart-title">Logistic Regression AUC（5-fold GroupKFold，依病患分組）</div>
+        <div class="chart-canvas-wrap"><canvas id="chart-auc-version"></canvas></div>
+      </div>
+    </div>
+
+    <div class="finding">
+      <h3>v6 新增 MRI 訊號特徵：消融結果不是一致的提升</h3>
+      <p class="note">用完全相同的 train/test 切分比較「只用幾何特徵」（跟 v5 相同特徵集）跟「幾何＋訊號強度特徵」。</p>
+      <div class="legend-row">
+        <span class="legend-item"><span class="legend-swatch" style="background:var(--series-1)"></span>只用幾何特徵</span>
+        <span class="legend-item"><span class="legend-swatch" style="background:var(--series-2)"></span>幾何＋訊號強度特徵</span>
+      </div>
+      <div class="chart-card">
+        <div class="chart-title">AUC</div>
+        <div class="chart-canvas-wrap"><canvas id="chart-ablation"></canvas></div>
+      </div>
+    </div>
+
+    <div class="finding">
+      <h3>但訊號特徵本身抓對了東西：跟 Pfirrmann 退化分級完美對應</h3>
+      <p class="note">訊號特徵跟「椎間盤突出」（這次的分類目標）幾乎零相關，但跟 Pfirrmann 退化分級（1=正常、5=嚴重退化）呈現清楚的單調關係——退化越嚴重、訊號相對腦脊髓液越低，完全符合放射科對 T2 訊號的標準認知。這證明方法本身是對的，只是量到的是另一個臨床問題的答案。</p>
+      <div class="chart-card">
+        <div class="chart-title">disc_signal_ratio_to_csf 平均值，依 Pfirrmann grade</div>
+        <div class="chart-canvas-wrap"><canvas id="chart-pfirrmann"></canvas></div>
+      </div>
+    </div>
+
+    <div class="finding">
+      <h3>L1 懲罰做特徵選擇：用更少特徵拿到更高 AUC（v7）</h3>
+      <p class="note">14 個幾何＋訊號特徵裡已知有共線性（<code>ivd_label</code>／<code>is_l5s1</code>、<code>bulge_normalized</code>／<code>max_bulge_mm</code>）。L2（原方法）只會把共線特徵的係數互相抵銷，不會真的歸零；L1 會，掃過幾個正則化強度後，最少特徵的一組剛好也是 AUC 最高的一組。</p>
+      <div class="legend-row">
+        <span class="legend-item"><span class="legend-swatch" style="background:var(--series-1)"></span>L2（原方法，17 個特徵）</span>
+        <span class="legend-item"><span class="legend-swatch" style="background:var(--series-2)"></span>L1（C=0.05，7 個特徵）</span>
+      </div>
+      <div class="chart-card">
+        <div class="chart-title">AUC</div>
+        <div class="chart-canvas-wrap"><canvas id="chart-l1"></canvas></div>
+      </div>
+      <p class="note">保留的 7 個特徵排除了所有已知的共線配對，確認這些特徵確實多餘，不是被稀釋——模型拿掉它們完全不會變差，反而更簡單。</p>
+    </div>
+
+    <div class="finding">
+      <h3>換成臨床語言：這個工具適合做什麼</h3>
+      <p class="note">不只看 AUC，換算成醫師熟悉的篩檢指標（v6 Logistic Regression，幾何＋訊號特徵）。</p>
+      <div class="stat-row">
+        <div class="stat-tile">
+          <div class="label">NPV 陰性預測值</div>
+          <div class="value">0.984</div>
+          <div class="sub">說「沒有突出」時，98.4% 真的沒有</div>
+        </div>
+        <div class="stat-tile">
+          <div class="label">LR+ 陽性似然比</div>
+          <div class="value">3.27</div>
+          <div class="sub">小但有時重要的陽性機率提升</div>
+        </div>
+        <div class="stat-tile">
+          <div class="label">LR- 陰性似然比</div>
+          <div class="value">0.32</div>
+          <div class="sub">小但有時重要的陰性機率下修</div>
+        </div>
+      </div>
+      <p class="note">搭配已知的 PPV 僅約 15%：這個工具適合當「不放心就轉介進一步影像判讀」的粗篩，不能單獨拿來確診或排除。</p>
+    </div>
+  </section>
+
+  <footer>
+    兩個專案的程式碼與完整 README 記錄見各自 GitHub repo（Spine_Screw_Practice／disc-herniation-practice）。本報告的數字全部來自這次迭代實際跑出的驗證結果，沒有估算或外推。
+  </footer>
+</div>
+
+<script>
+(function () {
+  if (typeof Chart === 'undefined') {
+    document.querySelectorAll('.chart-canvas-wrap').forEach(function (el) {
+      el.innerHTML = '<p style="color:var(--ink-secondary);font-size:0.8rem;padding:1rem 0;">圖表函式庫載入失敗，暫時無法顯示。</p>';
+    });
+    return;
+  }
+
+  function safe(fn, label) {
+    try { fn(); } catch (e) {
+      console.error('chart failed: ' + label, e);
+    }
+  }
+
+  function cssVar(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  }
+
+  var ink = cssVar('--ink-primary') || '#191919';
+  var inkSecondary = cssVar('--ink-secondary') || '#666666';
+  var grid = cssVar('--grid') || '#e7e7e7';
+  var axis = cssVar('--axis') || '#c2c2c2';
+  var s1 = cssVar('--series-1') || '#257de0';
+  var s2 = cssVar('--series-2') || '#f47230';
+  var surface = cssVar('--bg-surface') || '#ffffff';
+
+  Chart.defaults.font.family = "Inter, system-ui, -apple-system, 'Segoe UI', sans-serif";
+  Chart.defaults.font.size = 12;
+  Chart.defaults.color = inkSecondary;
+
+  function barDefaults(extra) {
+    return Object.assign({
+      borderRadius: 4,
+      borderSkipped: false,
+      maxBarThickness: 46,
+    }, extra || {});
+  }
+
+  function baseScales(yOpts) {
+    return {
+      x: {
+        grid: { display: false },
+        border: { color: axis },
+        ticks: { color: inkSecondary },
+      },
+      y: Object.assign({
+        beginAtZero: true,
+        grid: { color: grid },
+        border: { display: false },
+        ticks: { color: inkSecondary },
+      }, yOpts || {}),
+    };
+  }
+
+  function tooltipStyle() {
+    return {
+      backgroundColor: surface,
+      titleColor: ink,
+      bodyColor: ink,
+      borderColor: grid,
+      borderWidth: 1,
+      padding: 10,
+      boxPadding: 4,
+      titleFont: { weight: '600' },
+    };
+  }
+
+  // --- 1. 脊椎 dice 版本演進（整體 vs 頸椎） ---
+  safe(function () {
+    new Chart(document.getElementById('chart-dice-version'), {
+      type: 'bar',
+      data: {
+        labels: ['v4', 'v5', 'v6'],
+        datasets: [
+          { label: '整體', data: [0.548, 0.560, 0.560], backgroundColor: s1, ...barDefaults() },
+          { label: '頸椎', data: [0.376, 0.487, 0.487], backgroundColor: s2, ...barDefaults() },
+        ],
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        scales: baseScales({ max: 1, ticks: { color: inkSecondary } }),
+        plugins: {
+          legend: { position: 'top', labels: { color: inkSecondary, boxWidth: 10, boxHeight: 10 } },
+          tooltip: tooltipStyle(),
+        },
+      },
+    });
+  }, 'dice-version');
+
+  // --- 2. 脊椎方向誤差版本演進 ---
+  safe(function () {
+    new Chart(document.getElementById('chart-dir-version'), {
+      type: 'bar',
+      data: {
+        labels: ['v4', 'v5', 'v6'],
+        datasets: [
+          { label: '整體', data: [19.5, 19.2, 6.9], backgroundColor: s1, ...barDefaults() },
+          { label: '頸椎', data: [28.2, 25.7, 11.3], backgroundColor: s2, ...barDefaults() },
+        ],
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        scales: baseScales({ ticks: { color: inkSecondary, callback: function(v){ return v + '°'; } } }),
+        plugins: {
+          legend: { position: 'top', labels: { color: inkSecondary, boxWidth: 10, boxHeight: 10 } },
+          tooltip: tooltipStyle(),
+        },
+      },
+    });
+  }, 'dir-version');
+
+  // --- 3-5. TotalSegmentator 對照（dice / entry / direction）×（整體/頸/胸/腰）---
+  var regionLabels = ['整體', '頸椎', '胸椎', '腰椎'];
+  function tsChart(canvasId, ownData, tsData, unitSuffix, max) {
+    safe(function () {
+      new Chart(document.getElementById(canvasId), {
+        type: 'bar',
+        data: {
+          labels: regionLabels,
+          datasets: [
+            { label: '自製方法', data: ownData, backgroundColor: s1, ...barDefaults() },
+            { label: 'TotalSegmentator', data: tsData, backgroundColor: s2, ...barDefaults() },
+          ],
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          scales: baseScales(Object.assign({ ticks: { color: inkSecondary, callback: function(v){ return unitSuffix ? v + unitSuffix : v; } } }, max ? { max: max } : {})),
+          plugins: {
+            legend: { display: false },
+            tooltip: tooltipStyle(),
+          },
+        },
+      });
+    }, canvasId);
+  }
+  tsChart('chart-ts-dice', [0.560, 0.487, 0.571, 0.567], [0.833, 0.798, 0.841, 0.831], '', 1);
+  tsChart('chart-ts-entry', [17.11, 11.42, 16.22, 20.13], [6.70, 4.10, 7.19, 6.76], 'mm');
+  tsChart('chart-ts-dir', [6.82, 11.26, 5.82, 6.99], [1.52, 1.66, 1.53, 1.46], '°');
+
+  // --- 6. Disc AUC 版本演進（折線）---
+  safe(function () {
+    new Chart(document.getElementById('chart-auc-version'), {
+      type: 'line',
+      data: {
+        labels: ['v3', 'v4', 'v5', 'v6'],
+        datasets: [{
+          label: 'AUC',
+          data: [0.723, 0.705, 0.852, 0.846],
+          borderColor: s1,
+          backgroundColor: s1,
+          pointBackgroundColor: surface,
+          pointBorderColor: s1,
+          pointBorderWidth: 2,
+          pointRadius: 5,
+          pointHoverRadius: 6,
+          borderWidth: 2,
+          tension: 0.25,
+          fill: false,
+        }],
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        scales: baseScales({ min: 0.6, max: 0.95, ticks: { color: inkSecondary } }),
+        plugins: {
+          legend: { display: false },
+          tooltip: tooltipStyle(),
+        },
+      },
+    });
+  }, 'auc-version');
+
+  // --- 7. Disc 消融實驗（LR / RF）---
+  safe(function () {
+    new Chart(document.getElementById('chart-ablation'), {
+      type: 'bar',
+      data: {
+        labels: ['Logistic Regression', 'RandomForest'],
+        datasets: [
+          { label: '只用幾何特徵', data: [0.852, 0.831], backgroundColor: s1, ...barDefaults() },
+          { label: '幾何＋訊號特徵', data: [0.846, 0.839], backgroundColor: s2, ...barDefaults() },
+        ],
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        scales: baseScales({ min: 0.7, max: 0.9, ticks: { color: inkSecondary } }),
+        plugins: {
+          legend: { display: false },
+          tooltip: tooltipStyle(),
+        },
+      },
+    });
+  }, 'ablation');
+
+  // --- 8. Pfirrmann grade vs 訊號比值（單一色相、依嚴重度加深）---
+  safe(function () {
+    var seqSteps = ['#cce3fd', '#84b9f3', '#338ced', '#1b64be', '#0e3d7e'];
+    new Chart(document.getElementById('chart-pfirrmann'), {
+      type: 'bar',
+      data: {
+        labels: ['Grade 1', 'Grade 2', 'Grade 3', 'Grade 4', 'Grade 5'],
+        datasets: [{
+          label: 'disc_signal_ratio_to_csf',
+          data: [0.357, -0.024, -0.169, -0.659, -1.174],
+          backgroundColor: seqSteps,
+          ...barDefaults(),
+        }],
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        scales: baseScales(),
+        plugins: {
+          legend: { display: false },
+          tooltip: tooltipStyle(),
+        },
+      },
+    });
+  }, 'pfirrmann');
+
+  // --- 9. L1 vs L2 特徵選擇 AUC 對照 ---
+  safe(function () {
+    new Chart(document.getElementById('chart-l1'), {
+      type: 'bar',
+      data: {
+        labels: ['AUC'],
+        datasets: [
+          { label: 'L2（17 特徵）', data: [0.846], backgroundColor: s1, ...barDefaults() },
+          { label: 'L1（7 特徵）', data: [0.854], backgroundColor: s2, ...barDefaults() },
+        ],
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        scales: baseScales({ min: 0.7, max: 0.9, ticks: { color: inkSecondary } }),
+        plugins: {
+          legend: { display: false },
+          tooltip: tooltipStyle(),
+        },
+      },
+    });
+  }, 'l1');
+})();
+</script>

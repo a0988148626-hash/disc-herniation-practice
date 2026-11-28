@@ -2,6 +2,9 @@
 
 GitHub（private）：<https://github.com/a0988148626-hash/disc-herniation-practice>
 
+含圖表的總結報告（涵蓋這個專案與 Spine_Screw_Practice 兩個練習專案的進展）：
+[`reports/clinical_value_report.html`](reports/clinical_value_report.html)（下載後用瀏覽器開啟）
+
 ## 專案定位
 
 這是一個練習專案，目的是為達文西機器人脊椎手術影像演算法工作做準備。跟同作者既有的
