@@ -279,6 +279,59 @@ def compute_signal_features(image_arr, disc_mask, canal_mask):
     }
 
 
+def compute_glcm_features(image_arr, disc_mask, n_levels=16):
+    """v8：GLCM（灰階共生矩陣）texture 特徵，比 v6 的平均/標準差/變異係數更細緻地
+    描述椎間盤訊號的空間紋理模式（例如纖維環撕裂、髓核不均勻退化在影像上常呈現
+    的「紋路變粗、方向性變化」，單看像素值分布的 mean/std/cv 量不到這種空間結構）。
+
+    對每個有椎間盤的矢狀切片（固定 x，(z,y) 平面，見模組開頭「真實解剖影像平面」
+    說明）裁出椎間盤的 bounding box，量到 `skimage.feature.graycomatrix`／
+    `graycoprops`。已知的簡化（誠實記錄，不是假裝像素級精確）：
+    - bounding box 是矩形，會包含少量椎間盤周圍組織，不是逐像素遮罩——
+      skimage 的 graycomatrix 不支援任意形狀遮罩，沒有更乾淨的做法。
+    - 灰階量化用每個 bounding box 自己的 min-max 正規化到 n_levels 階，不是
+      跨病人共用一個固定強度尺度——跟 compute_signal_features 處理 CSF 正規化
+      是同一個理由：這批影像的灰階值本身就有已知的尺度不一致問題（見 README
+      「v6：椎間盤 T2 訊號強度特徵」一節的 -1000/3096 觀察），逐 ROI 正規化後
+      比較的是相對紋理型態，不是絕對訊號強度。
+    - 4 個角度（0°/45°/90°/135°，distance=1）分別算完取平均，近似旋轉不變性，
+      不特別區分左右或頭尾方向的紋理差異（這個簡化資料集的椎間盤本身也沒有
+      理由預期有方向性）。
+
+    回傳 None 時代表沒有任何切片的 bounding box 夠大（至少 4x4 像素）可以算
+    GLCM，不是靜默回傳 0 或 NaN 混在正常數值裡。"""
+    from skimage.feature import graycomatrix, graycoprops
+
+    n_x = disc_mask.shape[2]
+    props = {"contrast": [], "homogeneity": [], "energy": [], "correlation": []}
+    for x in range(n_x):
+        slice_mask = disc_mask[:, :, x]
+        if not slice_mask.any():
+            continue
+        zs, ys = np.where(slice_mask)
+        z0, z1, y0, y1 = zs.min(), zs.max() + 1, ys.min(), ys.max() + 1
+        if (z1 - z0) < 4 or (y1 - y0) < 4:
+            continue
+        patch = image_arr[z0:z1, y0:y1, x].astype(np.float64)
+        p_min, p_max = patch.min(), patch.max()
+        if p_max <= p_min:
+            continue
+        quantized = np.clip(
+            ((patch - p_min) / (p_max - p_min) * (n_levels - 1)).round(), 0, n_levels - 1
+        ).astype(np.uint8)
+
+        glcm = graycomatrix(
+            quantized, distances=[1], angles=[0, np.pi / 4, np.pi / 2, 3 * np.pi / 4],
+            levels=n_levels, symmetric=True, normed=True,
+        )
+        for prop in props:
+            props[prop].append(float(graycoprops(glcm, prop).mean()))
+
+    if not props["contrast"]:
+        return None
+    return {f"glcm_{k}": float(np.mean(v)) for k, v in props.items()}
+
+
 def extract_disc_features(arr, spacing_zyx, disc_label, body_post_y, body_ant_y, image_arr=None):
     """arr: (z,y,x) label volume. spacing_zyx: (sz, sy, sx) mm/voxel.
     body_post_y / body_ant_y: precomputed (n_z, n_x) vertebral body border
@@ -370,6 +423,7 @@ def extract_disc_features(arr, spacing_zyx, disc_label, body_post_y, body_ant_y,
     frac_bulge_gt4mm = float((bulge_arr > 4.0).mean())
 
     signal_feats = {}
+    glcm_feats = {}
     if image_arr is not None:
         result = compute_signal_features(image_arr, disc_mask, canal_mask)
         signal_feats = result if result is not None else {
@@ -377,9 +431,15 @@ def extract_disc_features(arr, spacing_zyx, disc_label, body_post_y, body_ant_y,
             "disc_signal_cv": np.nan, "csf_reference_signal": np.nan,
             "disc_signal_ratio_to_csf": np.nan, "disc_signal_diff_from_csf": np.nan,
         }
+        glcm_result = compute_glcm_features(image_arr, disc_mask)
+        glcm_feats = glcm_result if glcm_result is not None else {
+            "glcm_contrast": np.nan, "glcm_homogeneity": np.nan,
+            "glcm_energy": np.nan, "glcm_correlation": np.nan,
+        }
 
     return {
         **signal_feats,
+        **glcm_feats,
         "disc_height_mm": disc_height_mm,
         "disc_height_mm_raw_zextent": disc_height_mm_raw_zextent,
         "disc_tilt_angle_deg": disc_tilt_angle_deg,

@@ -56,7 +56,18 @@ SIGNAL_FEATURE_COLS = [
     "disc_signal_cv",
 ]
 
-FEATURE_COLS = GEOMETRY_FEATURE_COLS + SIGNAL_FEATURE_COLS
+# v8：GLCM（灰階共生矩陣）texture 特徵（見 extract_features.py 的
+# compute_glcm_features／README 對應章節）。量的是椎間盤訊號的空間紋理結構
+# （紋路粗細、方向性），跟 v6 的 mean/std/cv 這種只看像素值分布、不看空間排列
+# 的統計量是互補的，所以也用獨立清單方便消融。
+GLCM_FEATURE_COLS = [
+    "glcm_contrast",
+    "glcm_homogeneity",
+    "glcm_energy",
+    "glcm_correlation",
+]
+
+FEATURE_COLS = GEOMETRY_FEATURE_COLS + SIGNAL_FEATURE_COLS + GLCM_FEATURE_COLS
 
 
 def sens_spec(y_true, y_pred):
@@ -93,6 +104,8 @@ def main(features_csv, report_txt):
     groups = df["patient"].to_numpy()
     X = df[FEATURE_COLS].to_numpy()
     X_geom = df[GEOMETRY_FEATURE_COLS].to_numpy()
+    geom_signal_cols = GEOMETRY_FEATURE_COLS + SIGNAL_FEATURE_COLS
+    X_geom_signal = df[geom_signal_cols].to_numpy()
 
     lines = []
 
@@ -210,11 +223,19 @@ def main(features_csv, report_txt):
 
     log("########## v6：幾何＋訊號強度特徵 ##########")
     log("")
-    auc_lr_full, auc_rf_full = run_lr_rf(X, FEATURE_COLS, "幾何＋訊號強度特徵，v6")
+    auc_lr_signal, auc_rf_signal = run_lr_rf(X_geom_signal, geom_signal_cols, "幾何＋訊號強度特徵，v6")
 
-    log("=== 消融結論：加入訊號強度特徵前後的 AUC 變化 ===")
-    log(f"Logistic Regression：{auc_lr_geom:.3f} → {auc_lr_full:.3f}（Δ{auc_lr_full - auc_lr_geom:+.3f}）")
-    log(f"RandomForest        ：{auc_rf_geom:.3f} → {auc_rf_full:.3f}（Δ{auc_rf_full - auc_rf_geom:+.3f}）")
+    log("########## v8：幾何＋訊號強度＋GLCM texture 特徵 ##########")
+    log("")
+    auc_lr_full, auc_rf_full = run_lr_rf(X, FEATURE_COLS, "幾何＋訊號＋GLCM texture，v8")
+
+    log("=== 消融結論：逐步加入特徵前後的 AUC 變化 ===")
+    log(f"Logistic Regression：僅幾何 {auc_lr_geom:.3f} → +訊號 {auc_lr_signal:.3f}"
+        f"（Δ{auc_lr_signal - auc_lr_geom:+.3f}） → +GLCM {auc_lr_full:.3f}"
+        f"（Δ{auc_lr_full - auc_lr_signal:+.3f}）")
+    log(f"RandomForest        ：僅幾何 {auc_rf_geom:.3f} → +訊號 {auc_rf_signal:.3f}"
+        f"（Δ{auc_rf_signal - auc_rf_geom:+.3f}） → +GLCM {auc_rf_full:.3f}"
+        f"（Δ{auc_rf_full - auc_rf_signal:+.3f}）")
     log("")
 
     # --- v7：L1 懲罰（lasso）logistic regression 做特徵選擇（README 一直標記

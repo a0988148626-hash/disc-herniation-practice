@@ -609,6 +609,46 @@ README 一直標記「未嘗試」的延伸項目：14 個特徵裡已知有共�
 `disc_signal_diff_from_csf`，比值跟變異係數都被排除）。**這證實了之前文字敘述過的共線性
 推測：這些被排除的特徵確實是多餘的，不是被稀釋，模型拿掉它們完全不會變差，反而更簡單。**
 
+## v8：GLCM texture 特徵
+
+v6 的訊號強度特徵（`disc_signal_ratio_to_csf` 等）只看像素值的分布（平均、標準差、
+變異係數），不看空間排列——椎間盤退化常伴隨的「紋路變粗、結構變均勻」這種空間紋理
+變化，純統計量量不到。新增 `extract_features.py` 的 `compute_glcm_features()`：對每個
+有椎間盤的矢狀切片裁出 bounding box，算灰階共生矩陣（GLCM）的 contrast／
+homogeneity／energy／correlation（4 個角度平均，近似旋轉不變性；每個 bounding box
+自己做 min-max 正規化，理由跟 v6 處理 CSF 正規化一樣：這批影像的灰階值本身尺度不
+一致）。已知的簡化：bounding box 是矩形，會包含少量椎間盤周圍組織，不是逐像素遮罩
+——skimage 的 `graycomatrix` 不支援任意形狀遮罩，沒有更乾淨的做法。
+
+**消融結果（逐步加入特徵，同一個 train/test 切分）**：
+
+| 特徵集 | Logistic Regression AUC | RandomForest AUC |
+|---|---|---|
+| 僅幾何 | 0.852 | 0.831 |
+| ＋訊號強度（v6） | 0.846 | 0.839 |
+| ＋GLCM texture（v8） | **0.855** | 0.837 |
+
+跟 v6 的訊號特徵一樣不是一致的提升：LR 加了 GLCM 之後比純幾何略好（0.852→0.855），
+RF 卻比加訊號特徵時略差（0.839→0.837）。單看 AUC，這組特徵的貢獻同樣曖昧不明。
+
+**但驗證跟 Pfirrmann 退化分級的關係，比 v6 的訊號比值還更乾淨**：
+
+| Pfirrmann grade | contrast | homogeneity | energy | correlation |
+|---|---|---|---|---|
+| 1 | 4.251 | 0.529 | 0.162 | 0.809 |
+| 2 | 4.550 | 0.528 | 0.163 | 0.792 |
+| 3 | 3.271 | 0.585 | 0.196 | 0.806 |
+| 4 | 3.349 | 0.597 | 0.221 | 0.811 |
+| 5 | 3.018 | 0.599 | 0.197 | 0.854 |
+
+`glcm_energy` 跟 Pfirrmann grade 的相關係數 0.446、`glcm_homogeneity` 0.348——都比 v6
+`disc_signal_ratio_to_csf` 跟 Pfirrmann 的相關係數（0.119）更強，跟
+`disc_herniation`（這次分類目標）的相關係數則同樣很弱（0.03-0.06）。整體趨勢符合解剖
+學認知：健康椎間盤的髓核／纖維環結構分明（紋理對比較高、較不均勻），退化後內部結構
+消失、訊號趨於均勻（對比下降、homogeneity／energy 上升）。**這是第二次印證同一個
+模式**：影像特徵抓到的是椎間盤退化程度，不是椎間盤突出本身，兩者是相關但不同的臨床
+概念，再多一種影像特徵也不會改變這個事實。
+
 ## 這個練習對真實臨床判讀的參考價值（誠實評估）
 
 **很有限，但方向正確、流程完整。** 具體來說：
@@ -745,9 +785,9 @@ README 一直標記「未嘗試」的延伸項目：14 個特徵裡已知有共�
 ## 使用方式
 
 ```bash
-# 1. 建立虛擬環境（已建好在 .venv/，Python 3.11 + SimpleITK/numpy/pandas/scikit-learn/scipy/matplotlib）
+# 1. 建立虛擬環境（已建好在 .venv/，Python 3.11 + SimpleITK/numpy/pandas/scikit-learn/scipy/matplotlib/scikit-image）
 "C:\Program Files\Python311\python.exe" -m venv .venv
-.venv\Scripts\python.exe -m pip install SimpleITK numpy pandas scikit-learn scipy matplotlib
+.venv\Scripts\python.exe -m pip install SimpleITK numpy pandas scikit-learn scipy matplotlib scikit-image
 
 # 2. 從下載的 masks.zip 解壓縮到乾淨的資料夾（data_extracted/，跟下載檔案分開存放）
 
