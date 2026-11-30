@@ -201,6 +201,7 @@
         <p>真實解剖（GT）在測試樣本裡完全沒有落在文獻安全角度範圍內——不是誤差大小的問題，是這條近似線系統性不對。要做對需要先把椎弓根從整節椎體遮罩中分離出來，這是比參數校準大一截的全新分割題目，誠實放棄這條線。</p>
       </div>
       <p class="note">後續確認 TotalSegmentator 沒有專門的椎弓根任務，但用它的「椎體本體」分割重試過一次（目標點從整節椎體質心換成本體質心）：平均偏離文獻範圍只從 17.78° 降到 16.33°，in-range 比例幾乎沒變。改善幅度太小，確認即使用目前最好的公開分割工具，沒有真正的椎弓根子結構分割，這條驗證線還是做不到。</p>
+      <p class="note">第三次嘗試（也是最後一次）：改用「本體質心↔後方結構質心連線上距離轉換最小的點」當椎弓根近似，同樣 5 案例 39 筆標籤，平均偏離文獻範圍 17.85°——跟前兩次幾乎一樣。三種不同的幾何近似方法得到一致的失敗結果，足以確認問題不在近似方法本身，純幾何操作已經走到天花板，不再嘗試第四種。</p>
     </div>
 
     <div class="finding">
@@ -216,6 +217,7 @@
       <div class="fail-card" style="border-left-color:var(--series-2)">
         <p style="color:var(--ink-primary)"><strong>新發現的限制：</strong>升級成生產預設後才更需要寫清楚——少數案例（如 sub-verse242 系列測試中發現的 sub-verse252）TotalSegmentator 會把椎體編號整個錯位，某幾節的 dice 掉到 0.09、0.0006，甚至 0，推測是影像視野或解剖變異讓它數錯了節段，不是單純分割不準。這也是為什麼 dice 中位數（0.874）明顯高於平均值（0.832）——少數整節編號錯位的案例把平均值拉下來，但不影響「典型案例表現很好」這個事實。</p>
       </div>
+      <p class="note">後續補上 <code>run_pipeline.py</code>（單案例 CLI）同一套 <code>--backend</code> 參數，跟 <code>batch_run.py</code> 行為一致，只影響分割、不影響方向估計。</p>
     </div>
   </section>
 
@@ -255,6 +257,16 @@
     </div>
 
     <div class="finding">
+      <h3>v8 GLCM texture 特徵：第二次印證同一個模式</h3>
+      <p class="note">新增灰階共生矩陣（GLCM）的 contrast／homogeneity／energy／correlation，補上訊號強度特徵看不到的空間紋理結構。消融結果同樣不是一致提升（LR AUC 0.846→0.855，RF 反而 0.839→0.837），但跟 Pfirrmann 退化分級的相關性比 v6 的訊號比值更強。</p>
+      <div class="chart-card">
+        <div class="chart-title">跟 Pfirrmann 退化分級的相關係數（絕對值，越高代表跟退化程度關係越清楚）</div>
+        <div class="chart-canvas-wrap"><canvas id="chart-glcm-corr"></canvas></div>
+      </div>
+      <p class="note">跟 <code>disc_herniation</code>（分類目標）的相關性兩者都很弱（0.03-0.12）。再次確認：影像特徵抓到的是退化程度，不是突出本身。</p>
+    </div>
+
+    <div class="finding">
       <h3>L1 懲罰做特徵選擇：用更少特徵拿到更高 AUC（v7）</h3>
       <p class="note">14 個幾何＋訊號特徵裡已知有共線性（<code>ivd_label</code>／<code>is_l5s1</code>、<code>bulge_normalized</code>／<code>max_bulge_mm</code>）。L2（原方法）只會把共線特徵的係數互相抵銷，不會真的歸零；L1 會，掃過幾個正則化強度後，最少特徵的一組剛好也是 AUC 最高的一組。</p>
       <div class="legend-row">
@@ -289,6 +301,11 @@
         </div>
       </div>
       <p class="note">搭配已知的 PPV 僅約 15%：這個工具適合當「不放心就轉介進一步影像判讀」的粗篩，不能單獨拿來確診或排除。</p>
+    </div>
+
+    <div class="finding">
+      <h3>外部驗證資料集複查（2026-11）</h3>
+      <p class="note">重新搜尋近期發表的腰椎 MRI 資料集（RSNA LumbarDISC、LSS MRI AISSLab、Medical Lumbar Spine 3D Axial MRI、LSpineSMRI 等），全部聚焦椎管狹窄分級，沒有一個同時具備「椎間盤分割遮罩」＋「突出二元標籤」。SPIDER 仍是唯一符合的資料集，跨資料集分類泛化驗證仍然做不到。</p>
     </div>
   </section>
 
@@ -537,5 +554,28 @@
       },
     });
   }, 'l1');
+
+  // --- 10. GLCM vs 訊號比值跟 Pfirrmann 的相關係數對照 ---
+  safe(function () {
+    new Chart(document.getElementById('chart-glcm-corr'), {
+      type: 'bar',
+      data: {
+        labels: ['disc_signal_ratio_to_csf（v6）', 'glcm_homogeneity（v8）', 'glcm_energy（v8）'],
+        datasets: [{
+          data: [0.119, 0.348, 0.446],
+          backgroundColor: [s1, s2, s2],
+          ...barDefaults(),
+        }],
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        scales: baseScales({ max: 0.5, ticks: { color: inkSecondary } }),
+        plugins: {
+          legend: { display: false },
+          tooltip: tooltipStyle(),
+        },
+      },
+    });
+  }, 'glcm-corr');
 })();
 </script>
