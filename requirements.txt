@@ -1,0 +1,10 @@
+SimpleITK
+numpy
+pandas
+scikit-learn
+scipy
+matplotlib
+scikit-image
+MLstatkit  # v9：classify.py 的 DeLong's test 優先用這個套件；裝不上時腳本會自動
+           # 退回手刻的 DeLong et al. 1988 公式（見 scripts/classify.py 開頭），
+           # 不影響其他功能，所以不是嚴格必要的依賴。

@@ -1,0 +1,10 @@
+# 測試用依賴集合。刻意不裝 MLstatkit——它是選用的（見 requirements.txt 的註解），
+# 裝不上時 scripts/classify.py 會自動退回手刻的 DeLong et al. 1988 公式；CI 不裝它
+# 等於每次都順便驗證這條 fallback 路徑真的能用，而不是只有本機環境剛好裝得上才測得到。
+SimpleITK
+numpy
+pandas
+scikit-learn
+scipy
+scikit-image
+pytest

@@ -1,0 +1,26 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install test dependencies
+        # 刻意不裝 requirements.txt 的 MLstatkit（選用依賴，見其註解）：這些測試
+        # 只覆蓋沒有它時的 fallback 路徑（手刻的 DeLong et al. 1988 公式），確保
+        # 那條路徑持續能用，而不是只在本機剛好裝得上 MLstatkit 時才測得到。
+        run: pip install -r requirements-dev.txt
+
+      - name: Run tests
+        run: pytest tests/ -v
