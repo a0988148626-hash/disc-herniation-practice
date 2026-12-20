@@ -4,6 +4,10 @@ GitHub（private）：<https://github.com/a0988148626-hash/disc-herniation-pract
 
 含圖表的總結報告（涵蓋這個專案與 Spine_Screw_Practice 兩個練習專案的進展）：
 [`reports/clinical_value_report.html`](reports/clinical_value_report.html)（下載後用瀏覽器開啟）
+／[線上圖表版](https://claude.ai/artifact/6GKndmb7xycSPwzeJzRCdV)（Claude artifact，private，僅限本人開啟）
+
+中文版文件報告（同樣涵蓋兩個專案）：
+[Claude Docs 報告](https://claude.ai/artifact/1cYdG1sqAXp6rwiXxzuwUZ)（private，僅限本人開啟）
 
 ## 專案定位
 
