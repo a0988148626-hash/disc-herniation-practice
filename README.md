@@ -549,7 +549,8 @@ T1／T2 的訊號對比機轉不同、不同掃描器的灰階尺度也不直接
 
 兩個模型的變化方向不一致、幅度都很小，不是一致的提升。但 RandomForest 的特徵重要性把
 `disc_signal_ratio_to_csf` 排在第二名（僅次於 `ivd_label`），比多數既有幾何特徵都重要，
-跟 AUC 幾乎沒變這件事看起來矛盾。
+跟 AUC 幾乎沒變這件事看起來矛盾。（這個差異有沒有達到統計顯著性，見下方「v8：GLCM
+texture 特徵」章節的「統計檢定」小節——裡面一次校正了所有消融比較，包含這一組。）
 
 ### 驗證訊號特徵本身是對的：跟 Pfirrmann 退化分級的關係
 
@@ -613,6 +614,26 @@ README 一直標記「未嘗試」的延伸項目：14 個特徵裡已知有共�
 `disc_signal_diff_from_csf`，比值跟變異係數都被排除）。**這證實了之前文字敘述過的共線性
 推測：這些被排除的特徵確實是多餘的，不是被稀釋，模型拿掉它們完全不會變差，反而更簡單。**
 
+**補充（v9，統計檢定時重新執行確認）**：上面這張表是 v6 時期、17 個特徵的掃描結果。
+`classify.py` 這段程式碼讀的是當下的 `FEATURE_COLS`，v8 加入 GLCM 之後 `FEATURE_COLS`
+變成 21 個特徵，所以這次補統計檢定重新執行時，這段 L1 掃描自動套用了 21 特徵版——不是
+跟上表矛盾，是同一段程式碼在特徵集擴充後重新跑的結果，兩份都保留對照：
+
+| C | AUC（21 特徵版本） | 非零特徵數 |
+|---|---|---|
+| 0.02 | 0.827 | 6/21 |
+| **0.05** | **0.855** | **9/21** |
+| 0.10 | 0.845 | 14/21 |
+| 0.30 | 0.851 | 19/21 |
+| 1.00 | 0.854 | 20/21 |
+
+這個版本的 L2（即上方 v8 章節的「僅幾何＋訊號＋GLCM」LR，AUC=0.855）vs L1 C=0.05
+（AUC=0.855，9/21 個特徵）用 DeLong's test 檢定：raw p=0.9990，跟上方 v8 章節其餘
+6 組比較一起做 Holm-Bonferroni 校正後 p=1.0000，不顯著；L1（C=0.05）AUC 的 95% CI
+（病患層級 bootstrap，n_boot=2000）為 [0.825, 0.886]。結論不變，而且更精確：L1 只用
+不到一半的特徵（9/21）就讓 AUC 跟 L2 打平，支持「被排除的特徵確實多餘」，但兩者的
+AUC 差異（Δ+0.000）本身連雜訊等級都算不上，不是 L1「贏過」L2，只是「一樣好、更精簡」。
+
 ## v8：GLCM texture 特徵
 
 v6 的訊號強度特徵（`disc_signal_ratio_to_csf` 等）只看像素值的分布（平均、標準差、
@@ -634,6 +655,45 @@ homogeneity／energy／correlation（4 個角度平均，近似旋轉不變性�
 
 跟 v6 的訊號特徵一樣不是一致的提升：LR 加了 GLCM 之後比純幾何略好（0.852→0.855），
 RF 卻比加訊號特徵時略差（0.839→0.837）。單看 AUC，這組特徵的貢獻同樣曖昧不明。
+
+### 統計檢定：這些 AUC 差異是不是雜訊？（bootstrap CI + DeLong's test + Holm-Bonferroni）
+
+上面幾節只看 AUC 點估計，沒有統計檢定支撐「這個差異是真的還是雜訊」。補上：
+AUC 的 95% CI 用 bootstrap percentile method（以**病患**為單位重抽 2000 次，而不是
+逐列重抽——這批資料逐椎間盤層級、同一病患有多筆列，逐列重抽會把病患內的相關性誤當
+獨立觀測，低估變異、讓 CI 假窄）；兩個相關 AUC（同一批 pooled out-of-fold 預測、
+完全相同的 train/test 切分）是否有顯著差異用 DeLong's test（優先用 `MLstatkit`
+套件，套件不可用時退回手刻的 DeLong et al. 1988 封閉解公式）；跟下方「v7」小節的
+L2 vs L1 那組比較合計 7 組，一次用 Holm-Bonferroni 校正 family-wise error rate。
+
+| 特徵集 | 模型 | AUC（95% CI，病患層級 bootstrap） |
+|---|---|---|
+| 僅幾何 | LR | 0.852 [0.814, 0.885] |
+| 僅幾何 | RF | 0.831 [0.794, 0.865] |
+| ＋訊號強度（v6） | LR | 0.846 [0.807, 0.879] |
+| ＋訊號強度（v6） | RF | 0.839 [0.802, 0.874] |
+| ＋訊號＋GLCM（v8） | LR | 0.855 [0.816, 0.887] |
+| ＋訊號＋GLCM（v8） | RF | 0.837 [0.800, 0.871] |
+
+DeLong's test 逐組比較（Holm-Bonferroni 校正，7 組比較一起校正，顯著性門檻 0.05）：
+
+| 比較 | ΔAUC | raw p | Holm-adjusted p | 結論 |
+|---|---|---|---|---|
+| LR：僅幾何 vs ＋訊號(v6) | -0.006 | 0.0035 | **0.0244** | **顯著** |
+| LR：＋訊號(v6) vs ＋訊號＋GLCM(v8) | +0.009 | 0.0566 | 0.3397 | 不顯著 |
+| LR：僅幾何 vs ＋訊號＋GLCM(v8) | +0.002 | 0.6374 | 1.0000 | 不顯著 |
+| RF：僅幾何 vs ＋訊號(v6) | +0.008 | 0.4745 | 1.0000 | 不顯著 |
+| RF：＋訊號(v6) vs ＋訊號＋GLCM(v8) | -0.002 | 0.6735 | 1.0000 | 不顯著 |
+| RF：僅幾何 vs ＋訊號＋GLCM(v8) | +0.006 | 0.5410 | 1.0000 | 不顯著 |
+| L2（v8 全特徵）vs L1 特徵選擇（見下方「v7」） | +0.000 | 0.9990 | 1.0000 | 不顯著 |
+
+**誠實的結論**：7 組比較裡，校正後只有 1 組仍顯著——而且是「LR 加了訊號特徵後 AUC
+顯著下降了 0.006」，不是提升。其餘 6 組（所有「加 GLCM」的比較、所有 RF 的比較、
+以及 L1 特徵選擇那組）校正後都不顯著，代表上面敘述的 AUC 差異（0.831→0.839→0.837
+這類）大多落在抽樣雜訊範圍內，不能當作「這組特徵真的有幫助」的證據——這跟本節一直
+強調的「不是一致的提升」結論方向一致，現在有統計檢定背書，而不只是「數字變化很小」
+這種直覺判斷。（方法與程式碼見 `scripts/classify.py` 的 `bootstrap_auc_ci()` ／
+`delong_p_value()` ／ `holm_bonferroni()`。）
 
 **但驗證跟 Pfirrmann 退化分級的關係，比 v6 的訊號比值還更乾淨**：
 
@@ -796,9 +856,11 @@ RF 卻比加訊號特徵時略差（0.839→0.837）。單看 AUC，這組特徵
 ## 使用方式
 
 ```bash
-# 1. 建立虛擬環境（已建好在 .venv/，Python 3.11 + SimpleITK/numpy/pandas/scikit-learn/scipy/matplotlib/scikit-image）
+# 1. 建立虛擬環境（已建好在 .venv/，Python 3.11 + SimpleITK/numpy/pandas/scikit-learn/scipy/matplotlib/scikit-image/MLstatkit）
 "C:\Program Files\Python311\python.exe" -m venv .venv
-.venv\Scripts\python.exe -m pip install SimpleITK numpy pandas scikit-learn scipy matplotlib scikit-image
+.venv\Scripts\python.exe -m pip install SimpleITK numpy pandas scikit-learn scipy matplotlib scikit-image MLstatkit
+# MLstatkit（v9 新增）：classify.py 的 DeLong's test 優先用這個套件；裝不上時腳本會
+# 自動退回手刻的 DeLong et al. 1988 公式，不影響其他步驟。
 
 # 2. 從下載的 masks.zip 解壓縮到乾淨的資料夾（data_extracted/，跟下載檔案分開存放）
 

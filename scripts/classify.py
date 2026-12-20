@@ -435,16 +435,20 @@ def main(features_csv, report_txt):
     log("掃描正則化強度 C（liblinear solver，class_weight='balanced'）：")
     l1_results = []
     for C in [0.02, 0.05, 0.1, 0.3, 1.0]:
+        # 這個容器裝的 scikit-learn 版本已經把 LogisticRegression 的 penalty/C 參數
+        # 棄用，改成 alpha（= 1/C，書上公式見 docstring）+ l1_ratio（1.0 = 純 L1）
+        # 的 elastic-net 統一參數化，不是這次 v9 統計檢定要改的東西，純粹是環境相容
+        # 性修正，沿用同一組 C 值掃描、同一個 liblinear solver。
         y_true, y_pred, y_prob, fold_aucs, groups_l1 = cross_validate(
             X, lambda: LogisticRegression(
-                penalty="l1", solver="liblinear", C=C, max_iter=2000, class_weight="balanced"
+                alpha=1 / C, l1_ratio=1.0, solver="liblinear", max_iter=2000, class_weight="balanced"
             ),
             needs_scaling=True,
         )
         auc_l1 = roc_auc_score(y_true, y_prob)
         scaler_full = StandardScaler().fit(X)
         clf_full = LogisticRegression(
-            penalty="l1", solver="liblinear", C=C, max_iter=2000, class_weight="balanced"
+            alpha=1 / C, l1_ratio=1.0, solver="liblinear", max_iter=2000, class_weight="balanced"
         )
         clf_full.fit(scaler_full.transform(X), y)
         n_nonzero = int((clf_full.coef_[0] != 0).sum())
