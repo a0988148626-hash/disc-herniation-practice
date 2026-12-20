@@ -9,6 +9,7 @@ Usage:
 import sys
 import numpy as np
 import pandas as pd
+from scipy.stats import norm
 from sklearn.linear_model import LogisticRegression
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import GroupKFold
@@ -16,6 +17,14 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.metrics import (
     confusion_matrix, roc_auc_score, accuracy_score,
 )
+
+# v9：AUC 統計檢定優先用 MLstatkit（PyPI 套件，DeLong's test 的現成實作），套件不可用
+# 時退回手刻的 DeLong et al. 1988 封閉解公式（見下方 _delong_manual_p），而不是改用
+# 近似方法或乾脆跳過這個檢定。
+try:
+    from MLstatkit import Delong_test as _mlstatkit_delong_test
+except ImportError:
+    _mlstatkit_delong_test = None
 
 # v5：在 v4 既有 8 個幾何特徵之外，新增三類特徵：
 #   - max_canal_encroach_mm / mean_canal_encroach_mm：脊椎管壓迫深度（連續值），
@@ -68,6 +77,128 @@ GLCM_FEATURE_COLS = [
 ]
 
 FEATURE_COLS = GEOMETRY_FEATURE_COLS + SIGNAL_FEATURE_COLS + GLCM_FEATURE_COLS
+
+
+# v9：統計檢定輔助函式（DeLong's test + bootstrap CI + Holm-Bonferroni 校正）。
+# 文獻依據：比較兩個在同一批案例上相關（not independent）的 AUC，DeLong's test 是
+# 目前臨床 ML 論文的事實標準（DeLong et al. 1988, "Comparing the areas under two or
+# more correlated receiver operating characteristic curves: a nonparametric
+# approach"）；信賴區間另外用 bootstrap percentile method 報（2.5th/97.5th 百分位，
+# 1000-10000 次重抽樣）；一次做多組比較要用 Holm-Bonferroni 校正，避免多重比較
+# 膨脹偽陽性。
+
+
+def _compute_midrank(x):
+    """DeLong et al. 1988 公式用到的 midrank（處理 tie 的排名），x 已經是一維陣列。"""
+    J = np.argsort(x)
+    Z = x[J]
+    N = len(x)
+    T = np.zeros(N, dtype=np.float64)
+    i = 0
+    while i < N:
+        j = i
+        while j < N and Z[j] == Z[i]:
+            j += 1
+        T[i:j] = 0.5 * (i + j - 1) + 1
+        i = j
+    T2 = np.empty(N, dtype=np.float64)
+    T2[J] = T
+    return T2
+
+
+def _fast_delong(preds_sorted_by_label, m):
+    """DeLong et al. 1988 的 fast O(N log N) 封閉解，同時算多個模型的 AUC 跟
+    AUC 之間的共變異數矩陣。preds_sorted_by_label：shape (k models, N)，樣本已依
+    label 排序（正樣本在前 m 個）。回傳 (aucs, covariance matrix)。"""
+    n = preds_sorted_by_label.shape[1] - m
+    positive_examples = preds_sorted_by_label[:, :m]
+    negative_examples = preds_sorted_by_label[:, m:]
+    k = preds_sorted_by_label.shape[0]
+
+    tx = np.empty([k, m], dtype=np.float64)
+    ty = np.empty([k, n], dtype=np.float64)
+    tz = np.empty([k, m + n], dtype=np.float64)
+    for r in range(k):
+        tx[r, :] = _compute_midrank(positive_examples[r, :])
+        ty[r, :] = _compute_midrank(negative_examples[r, :])
+        tz[r, :] = _compute_midrank(preds_sorted_by_label[r, :])
+    aucs = tz[:, :m].sum(axis=1) / m / n - float(m + 1.0) / 2.0 / n
+    v01 = (tz[:, :m] - tx[:, :]) / n
+    v10 = 1.0 - (tz[:, m:] - ty[:, :]) / m
+    sx = np.cov(v01)
+    sy = np.cov(v10)
+    delongcov = sx / m + sy / n
+    return aucs, delongcov
+
+
+def _delong_manual_p(y_true, prob_a, prob_b):
+    """MLstatkit 套件不可用時的退路：手刻 DeLong et al. 1988 封閉解，算兩個相關
+    AUC（同一批案例、不同模型的預測分數）差異是否顯著的雙尾 p 值。"""
+    order = np.argsort(-y_true, kind="mergesort")  # 正樣本（label=1）排到前面
+    y_sorted = y_true[order]
+    m = int(y_sorted.sum())
+    preds = np.vstack([prob_a[order], prob_b[order]])
+    aucs, cov = _fast_delong(preds, m)
+    diff = aucs[0] - aucs[1]
+    var = cov[0, 0] + cov[1, 1] - 2 * cov[0, 1]
+    if var <= 0:
+        return float("nan")
+    z = diff / np.sqrt(var)
+    return float(2 * (1 - norm.cdf(abs(z))))
+
+
+def delong_p_value(y_true, prob_a, prob_b):
+    """兩個相關 AUC（同一批案例配對比較）是否有顯著差異的 DeLong's test p 值。
+    優先用 MLstatkit 套件；套件不可用時退回 _delong_manual_p。"""
+    y_true = np.asarray(y_true)
+    prob_a = np.asarray(prob_a, dtype=np.float64)
+    prob_b = np.asarray(prob_b, dtype=np.float64)
+    if _mlstatkit_delong_test is not None:
+        _, p = _mlstatkit_delong_test(y_true, prob_a, prob_b, return_ci=False, return_auc=False)
+        return float(p)
+    return _delong_manual_p(y_true, prob_a, prob_b)
+
+
+def bootstrap_auc_ci(y_true, y_prob, groups, n_boot=2000, alpha=0.95, seed=0):
+    """AUC 的 bootstrap 95% percentile CI。這批資料是逐椎間盤層級、同一病患可能有
+    多筆列，如果逐列重抽樣，會把「同病患內的列彼此相關」誤當成獨立觀測，低估真正
+    的變異、讓信賴區間假窄（論文裡常見的錯誤）。這裡改成以病患為單位重抽——每次
+    重抽的是 groups 裡的病患 ID 清單，取出後該病患的所有列一起進入這次重抽樣，
+    保留病患內的相關結構。"""
+    y_true = np.asarray(y_true)
+    y_prob = np.asarray(y_prob)
+    groups = np.asarray(groups)
+    unique_patients = np.unique(groups)
+    patient_to_idx = {p: np.where(groups == p)[0] for p in unique_patients}
+    rng = np.random.default_rng(seed)
+    aucs = []
+    for _ in range(n_boot):
+        sampled = rng.choice(unique_patients, size=len(unique_patients), replace=True)
+        idx = np.concatenate([patient_to_idx[p] for p in sampled])
+        yt = y_true[idx]
+        if len(np.unique(yt)) < 2:
+            continue  # 這次重抽樣剛好只抽到單一類別，AUC 無定義，跳過（不計入有效次數）
+        aucs.append(roc_auc_score(yt, y_prob[idx]))
+    aucs = np.array(aucs)
+    lo = (1 - alpha) / 2 * 100
+    hi = (1 + alpha) / 2 * 100
+    return float(np.percentile(aucs, lo)), float(np.percentile(aucs, hi)), len(aucs)
+
+
+def holm_bonferroni(pvals):
+    """Holm-Bonferroni 逐步校正：比單純 Bonferroni 寬鬆（檢定力較高），但一樣嚴格
+    控制 family-wise error rate，用於一次做多組比較時避免偽陽性膨脹。回傳跟輸入
+    同順序排列的校正後 p 值（已套用單調性：較大 p 值的校正結果不會低於較小 p 值）。"""
+    pvals = np.asarray(pvals, dtype=float)
+    n = len(pvals)
+    order = np.argsort(pvals)
+    adjusted = np.empty(n)
+    running_max = 0.0
+    for rank, idx in enumerate(order):
+        candidate = (n - rank) * pvals[idx]
+        running_max = max(running_max, candidate)
+        adjusted[idx] = min(running_max, 1.0)
+    return adjusted
 
 
 def sens_spec(y_true, y_pred):
@@ -137,7 +268,7 @@ def main(features_csv, report_txt):
     gkf = GroupKFold(n_splits=n_splits)
 
     def cross_validate(X_this, make_clf, needs_scaling):
-        all_y_true, all_y_pred, all_y_prob = [], [], []
+        all_y_true, all_y_pred, all_y_prob, all_groups = [], [], [], []
         fold_aucs = []
         for tr_idx, te_idx in gkf.split(X_this, y, groups):
             X_tr, X_te = X_this[tr_idx], X_this[te_idx]
@@ -151,6 +282,7 @@ def main(features_csv, report_txt):
             all_y_true.append(y[te_idx])
             all_y_pred.append(pred)
             all_y_prob.append(prob)
+            all_groups.append(groups[te_idx])
             if len(np.unique(y[te_idx])) > 1:
                 fold_aucs.append(roc_auc_score(y[te_idx], prob))
         return (
@@ -158,13 +290,15 @@ def main(features_csv, report_txt):
             np.concatenate(all_y_pred),
             np.concatenate(all_y_prob),
             fold_aucs,
+            np.concatenate(all_groups),
         )
 
     def run_lr_rf(X_this, feature_cols, tag):
         log(f"=== Logistic regression（{tag}，5-fold GroupKFold by patient） ===")
-        y_true, y_pred, y_prob, fold_aucs = cross_validate(
+        y_true, y_pred, y_prob, fold_aucs, groups_lr = cross_validate(
             X_this, lambda: LogisticRegression(max_iter=2000, class_weight="balanced"), needs_scaling=True
         )
+        lr_pooled = (y_true, y_prob, groups_lr)
         sens, spec, ppv, cm = sens_spec(y_true, y_pred)
         acc = accuracy_score(y_true, y_pred)
         auc_lr = roc_auc_score(y_true, y_prob)
@@ -184,7 +318,7 @@ def main(features_csv, report_txt):
         log("")
 
         log(f"=== RandomForest（{tag}，5-fold GroupKFold by patient, same splits） ===")
-        y_true, y_pred, y_prob, fold_aucs = cross_validate(
+        y_true, y_pred, y_prob, fold_aucs, groups_rf = cross_validate(
             X_this,
             lambda: RandomForestClassifier(
                 n_estimators=300, max_depth=4, min_samples_leaf=5,
@@ -192,6 +326,7 @@ def main(features_csv, report_txt):
             ),
             needs_scaling=False,
         )
+        rf_pooled = (y_true, y_prob, groups_rf)
         sens, spec, ppv, cm = sens_spec(y_true, y_pred)
         acc = accuracy_score(y_true, y_pred)
         auc_rf = roc_auc_score(y_true, y_prob)
@@ -211,7 +346,7 @@ def main(features_csv, report_txt):
         for name, imp in sorted(zip(feature_cols, rf_full.feature_importances_), key=lambda t: -t[1]):
             log(f"  {name:28s} {imp:.3f}")
         log("")
-        return auc_lr, auc_rf
+        return {"auc_lr": auc_lr, "auc_rf": auc_rf, "lr": lr_pooled, "rf": rf_pooled}
 
     # --- 消融實驗：先跑「只用幾何特徵」（跟 v5 完全一樣的特徵集，當 baseline），
     # 再跑「幾何＋訊號強度特徵」（v6），兩者用完全相同的 train/test 切分（同一個
@@ -219,15 +354,18 @@ def main(features_csv, report_txt):
     # 偶然的切分差異。
     log("########## 消融 baseline：只用幾何特徵（跟 v5 相同特徵集） ##########")
     log("")
-    auc_lr_geom, auc_rf_geom = run_lr_rf(X_geom, GEOMETRY_FEATURE_COLS, "僅幾何特徵，消融 baseline")
+    res_geom = run_lr_rf(X_geom, GEOMETRY_FEATURE_COLS, "僅幾何特徵，消融 baseline")
+    auc_lr_geom, auc_rf_geom = res_geom["auc_lr"], res_geom["auc_rf"]
 
     log("########## v6：幾何＋訊號強度特徵 ##########")
     log("")
-    auc_lr_signal, auc_rf_signal = run_lr_rf(X_geom_signal, geom_signal_cols, "幾何＋訊號強度特徵，v6")
+    res_signal = run_lr_rf(X_geom_signal, geom_signal_cols, "幾何＋訊號強度特徵，v6")
+    auc_lr_signal, auc_rf_signal = res_signal["auc_lr"], res_signal["auc_rf"]
 
     log("########## v8：幾何＋訊號強度＋GLCM texture 特徵 ##########")
     log("")
-    auc_lr_full, auc_rf_full = run_lr_rf(X, FEATURE_COLS, "幾何＋訊號＋GLCM texture，v8")
+    res_full = run_lr_rf(X, FEATURE_COLS, "幾何＋訊號＋GLCM texture，v8")
+    auc_lr_full, auc_rf_full = res_full["auc_lr"], res_full["auc_rf"]
 
     log("=== 消融結論：逐步加入特徵前後的 AUC 變化 ===")
     log(f"Logistic Regression：僅幾何 {auc_lr_geom:.3f} → +訊號 {auc_lr_signal:.3f}"
@@ -236,6 +374,53 @@ def main(features_csv, report_txt):
     log(f"RandomForest        ：僅幾何 {auc_rf_geom:.3f} → +訊號 {auc_rf_signal:.3f}"
         f"（Δ{auc_rf_signal - auc_rf_geom:+.3f}） → +GLCM {auc_rf_full:.3f}"
         f"（Δ{auc_rf_full - auc_rf_signal:+.3f}）")
+    log("")
+
+    # --- v9：幫上面的 AUC 比較補上統計檢定背書（見本檔案開頭的方法說明）。
+    # family_pvals 累積全部比較的「未校正」p 值，留到 v7 的 L1 vs L2 那組也算完
+    # 之後，一次對整個比較家族（6 組消融 + 1 組 L1 vs L2 = 7 組）做 Holm-Bonferroni
+    # 校正——校正要看整個家族，不能先校正一部分、之後再補，否則校正力度會錯。
+    family_labels = []
+    family_pvals = []
+    family_deltas = []
+
+    def add_comparison(label, pooled_a, pooled_b):
+        yt_a, yp_a, _ = pooled_a
+        yt_b, yp_b, _ = pooled_b
+        assert np.array_equal(yt_a, yt_b), (
+            f"{label}：兩組比較的 pooled y_true 不一致，表示切分不同，無法直接配對做 DeLong's test"
+        )
+        auc_a = roc_auc_score(yt_a, yp_a)
+        auc_b = roc_auc_score(yt_b, yp_b)
+        p = delong_p_value(yt_a, yp_a, yp_b)
+        family_labels.append(label)
+        family_pvals.append(p)
+        family_deltas.append((auc_a, auc_b))
+        log(f"  {label:38s} AUC {auc_a:.3f} vs {auc_b:.3f}（Δ{auc_b - auc_a:+.3f}）  DeLong p={p:.4f}（未校正）")
+
+    n_boot = 2000
+    log(f"=== 統計檢定（一）：AUC 點估計 + bootstrap 95% CI（n_boot={n_boot}，病患層級重抽） ===")
+    pooled_by_name = {
+        "LR 僅幾何": res_geom["lr"],
+        "LR ＋訊號(v6)": res_signal["lr"],
+        "LR ＋訊號＋GLCM(v8)": res_full["lr"],
+        "RF 僅幾何": res_geom["rf"],
+        "RF ＋訊號(v6)": res_signal["rf"],
+        "RF ＋訊號＋GLCM(v8)": res_full["rf"],
+    }
+    for name, (yt, yp, grp) in pooled_by_name.items():
+        auc_point = roc_auc_score(yt, yp)
+        lo, hi, n_valid = bootstrap_auc_ci(yt, yp, grp, n_boot=n_boot)
+        log(f"  {name:20s} AUC={auc_point:.3f}  95% CI=[{lo:.3f}, {hi:.3f}]（有效重抽次數={n_valid}/{n_boot}）")
+    log("")
+
+    log("=== 統計檢定（二）：DeLong's test 逐組比較（未校正 p 值，Holm-Bonferroni 校正後總表見文末） ===")
+    add_comparison("LR：僅幾何 vs ＋訊號(v6)", res_geom["lr"], res_signal["lr"])
+    add_comparison("LR：＋訊號(v6) vs ＋訊號＋GLCM(v8)", res_signal["lr"], res_full["lr"])
+    add_comparison("LR：僅幾何 vs ＋訊號＋GLCM(v8)", res_geom["lr"], res_full["lr"])
+    add_comparison("RF：僅幾何 vs ＋訊號(v6)", res_geom["rf"], res_signal["rf"])
+    add_comparison("RF：＋訊號(v6) vs ＋訊號＋GLCM(v8)", res_signal["rf"], res_full["rf"])
+    add_comparison("RF：僅幾何 vs ＋訊號＋GLCM(v8)", res_geom["rf"], res_full["rf"])
     log("")
 
     # --- v7：L1 懲罰（lasso）logistic regression 做特徵選擇（README 一直標記
@@ -250,7 +435,7 @@ def main(features_csv, report_txt):
     log("掃描正則化強度 C（liblinear solver，class_weight='balanced'）：")
     l1_results = []
     for C in [0.02, 0.05, 0.1, 0.3, 1.0]:
-        y_true, y_pred, y_prob, fold_aucs = cross_validate(
+        y_true, y_pred, y_prob, fold_aucs, groups_l1 = cross_validate(
             X, lambda: LogisticRegression(
                 penalty="l1", solver="liblinear", C=C, max_iter=2000, class_weight="balanced"
             ),
@@ -263,13 +448,15 @@ def main(features_csv, report_txt):
         )
         clf_full.fit(scaler_full.transform(X), y)
         n_nonzero = int((clf_full.coef_[0] != 0).sum())
-        l1_results.append((C, auc_l1, n_nonzero, clf_full.coef_[0]))
+        l1_results.append((C, auc_l1, n_nonzero, clf_full.coef_[0], y_true, y_prob, groups_l1))
         log(f"  C={C:<5} AUC={auc_l1:.3f}  非零特徵數={n_nonzero}/{len(FEATURE_COLS)}")
     log("")
 
     # 挑掃描結果裡 AUC 最高的那組詳細列出哪些特徵被歸零、哪些保留，當作這次
     # 消融的代表結果——結果剛好是用最少特徵的那組（C=0.05），不是刻意選的。
-    rep_C, rep_auc, rep_n, rep_coef = max(l1_results, key=lambda t: t[1])
+    rep_C, rep_auc, rep_n, rep_coef, rep_y_true, rep_y_prob, rep_groups = max(
+        l1_results, key=lambda t: t[1]
+    )
     log(f"=== C={rep_C} 的詳細係數（標準化特徵，絕對值排序，0 代表被 L1 排除） ===")
     for name, coef in sorted(zip(FEATURE_COLS, rep_coef), key=lambda t: -abs(t[1])):
         marker = "" if coef != 0 else "  ← 被 L1 排除"
@@ -277,6 +464,26 @@ def main(features_csv, report_txt):
     log("")
     log(f"對照：L2（原方法）AUC={auc_lr_full:.3f}；L1（C={rep_C}）AUC={rep_auc:.3f}"
         f"（Δ{rep_auc - auc_lr_full:+.3f}），只用 {rep_n}/{len(FEATURE_COLS)} 個特徵。")
+    rep_lo, rep_hi, rep_n_valid = bootstrap_auc_ci(rep_y_true, rep_y_prob, rep_groups, n_boot=n_boot)
+    log(f"L1（C={rep_C}）AUC 的 bootstrap 95% CI=[{rep_lo:.3f}, {rep_hi:.3f}]"
+        f"（n_boot={n_boot}，有效重抽次數={rep_n_valid}，病患層級重抽）")
+    log("")
+
+    add_comparison(
+        f"L2（原方法，+訊號+GLCM 全特徵）vs L1（C={rep_C}，特徵選擇）",
+        res_full["lr"], (rep_y_true, rep_y_prob, rep_groups),
+    )
+    log("")
+
+    # --- 統計檢定（三）：把上面 7 組比較（6 組消融 + 這組 L2 vs L1）當作同一個比較
+    # 家族，一次做 Holm-Bonferroni 校正——校正力度要看整個家族大小，不能分批校正。
+    log("=== 統計檢定（三）：七組比較的 Holm-Bonferroni 校正總表 ===")
+    adjusted = holm_bonferroni(family_pvals)
+    for label, (auc_a, auc_b), p_raw, p_adj in zip(family_labels, family_deltas, family_pvals, adjusted):
+        verdict = "顯著（adjusted p<0.05）" if p_adj < 0.05 else "不顯著（adjusted p≥0.05）"
+        log(f"  {label:38s} Δ={auc_b - auc_a:+.3f}  raw p={p_raw:.4f}  "
+            f"Holm-adjusted p={p_adj:.4f}  {verdict}")
+    log("")
 
     with open(report_txt, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
