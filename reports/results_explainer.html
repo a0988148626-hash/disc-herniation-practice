@@ -1,0 +1,472 @@
+<!-- layout: single-column long-form article; charts are full-width cards within it -->
+<title>椎間盤突出分類：訊號在哪裡</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="claude:search" content="disc-herniation-practice v9 的學習型文章與互動圖表：用 SPIDER MRI 分割遮罩算幾何/訊號/texture 特徵分類椎間盤突出，AUC 從 v1 的 0.674 一路演進到 v5 的 0.852，含一次「修正量測偏誤反而讓 AUC 下降」的誠實轉折；v9 補上 DeLong's test 與 Holm-Bonferroni 校正後，7 組消融比較只有 1 組顯著，而且是下降；圖表拆解 AUC 提升有多少來自 ivd_label 這種臨床先驗、多少來自影像幾何本身，並用 Pfirrmann 退化分級驗證訊號/texture 特徵抓取方法本身是對的，只是量到另一個臨床概念。圖表可互動 hover 看數值。">
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap');
+
+:root{
+  color-scheme: light;
+  --bg:#f9f9f9; --surface:#ffffff; --ink:#191919; --ink-2:#666666;
+  --line:#e7e7e7; --axis:#c2c2c2; --ring:rgba(11,11,11,0.10);
+  --series-1:#257de0; --series-1-wash:rgba(37,125,224,.12);
+  --series-2:#f47230; --series-3:#00b894;
+  --good:#0aac23; --warning:#fbb315; --critical:#dc3c3d;
+  --good-ink:#006c10;
+  --font-head:'Space Grotesk',sans-serif; --font-body:'Inter',sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    color-scheme: dark;
+    --bg:#0b0b0b; --surface:#191919; --ink:#efefef; --ink-2:#9c9c9c;
+    --line:#303030; --axis:#474747; --ring:rgba(255,255,255,0.10);
+    --series-1:#338ced; --series-1-wash:rgba(51,140,237,.16);
+    --series-2:#e76624; --series-3:#00a888;
+    --good:#0aac23; --warning:#fbb315; --critical:#eb6263;
+    --good-ink:#53c556;
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme: dark;
+  --bg:#0b0b0b; --surface:#191919; --ink:#efefef; --ink-2:#9c9c9c;
+  --line:#303030; --axis:#474747; --ring:rgba(255,255,255,0.10);
+  --series-1:#338ced; --series-1-wash:rgba(51,140,237,.16);
+  --series-2:#e76624; --series-3:#00a888;
+  --good:#0aac23; --warning:#fbb315; --critical:#eb6263;
+  --good-ink:#53c556;
+}
+
+*{box-sizing:border-box;}
+body{
+  margin:0; background:var(--bg); color:var(--ink); font-family:var(--font-body);
+  font-size:16px; line-height:1.7; -webkit-font-smoothing:antialiased;
+  padding-left:max(16px, env(safe-area-inset-left,0px));
+  padding-right:max(16px, env(safe-area-inset-right,0px));
+}
+.wrap{max-width:760px; margin:0 auto; padding-block:3rem 5rem;}
+
+h1,h2,h3{font-family:var(--font-head); font-weight:600; line-height:1.3; text-wrap:balance; color:var(--ink);}
+h1{font-size:clamp(1.7rem,5vw,2.4rem); font-weight:700; margin:0 0 .6rem;}
+h2{font-size:1.35rem; margin:3rem 0 1rem;}
+h3{font-size:1.05rem; margin:1.6rem 0 .6rem;}
+p{margin:0 0 1.1rem; max-width:65ch;}
+.lede{color:var(--ink-2); font-size:1.08rem; max-width:60ch;}
+strong{color:var(--ink); font-weight:600;}
+code{font-family:ui-monospace,monospace; font-size:.88em; background:var(--line); padding:.1em .35em; border-radius:4px;}
+.meta{display:flex; flex-wrap:wrap; gap:.5rem 1rem; font-size:.8rem; color:var(--ink-2); margin-bottom:2rem;}
+.pill{display:inline-block; padding:.2rem .6rem; border-radius:999px; border:1px solid var(--line); background:var(--surface);}
+
+.callout{background:var(--surface); border:1px solid var(--line); border-left:3px solid var(--series-1); border-radius:6px; padding:1.1rem 1.3rem; margin:1.4rem 0;}
+.callout.critical{border-left-color:var(--critical);}
+.callout.good{border-left-color:var(--good);}
+.callout p{margin:0; font-size:.95rem;}
+.callout p+p{margin-top:.6rem;}
+.callout h4{margin:0 0 .5rem; font-family:var(--font-head); font-size:.95rem;}
+
+.card{background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:1.4rem 1.5rem 1.2rem; margin:1.6rem 0;}
+.card-title{font-family:var(--font-head); font-size:.95rem; font-weight:600; margin:0 0 .2rem;}
+.card-sub{color:var(--ink-2); font-size:.82rem; margin:0 0 1rem;}
+
+.legend{display:flex; flex-wrap:wrap; gap:1.1rem; font-size:.78rem; color:var(--ink-2); margin:.6rem 0 0;}
+.legend .key{display:inline-flex; align-items:center; gap:.4rem;}
+.legend .swatch{width:10px; height:10px; border-radius:2px; flex:none;}
+.legend .line{width:14px; height:0; border-top:1.5px dashed var(--ink-2); flex:none;}
+.legend .dot{width:9px; height:9px; border-radius:50%; flex:none;}
+
+svg.chart{width:100%; height:auto; overflow:visible; font-family:var(--font-body);}
+svg.chart text{fill:var(--ink-2);}
+.bar{cursor:pointer;}
+.bar:hover, .bar.hovered{filter:brightness(1.08);}
+.axis-line{stroke:var(--axis); stroke-width:1;}
+.grid-line{stroke:var(--line); stroke-width:1;}
+.ref-line{stroke:var(--ink-2); stroke-width:1.5; stroke-dasharray:6 4;}
+
+.tooltip{
+  position:absolute; pointer-events:none; background:var(--ink); color:var(--bg);
+  font-size:.78rem; padding:.45rem .65rem; border-radius:6px; white-space:nowrap;
+  transform:translate(-50%,-100%); margin-top:-10px; opacity:0; transition:opacity .08s;
+  z-index:5; line-height:1.5;
+}
+.tooltip.show{opacity:1;}
+.tooltip b{font-weight:700;}
+
+.stat-row{display:flex; gap:1.2rem; flex-wrap:wrap; margin:1rem 0 0;}
+.stat{flex:1; min-width:120px;}
+.stat .v{font-family:var(--font-head); font-size:1.5rem; font-weight:700; line-height:1.1;}
+.stat .v.crit{color:var(--critical);}
+.stat .v.ok{color:var(--good-ink);}
+.stat .l{font-size:.78rem; color:var(--ink-2); margin-top:.2rem;}
+
+.steps{counter-reset:step; padding-left:0; list-style:none;}
+.steps li{position:relative; padding-left:2.2rem; margin-bottom:1rem;}
+.steps li::before{counter-increment:step; content:counter(step); position:absolute; left:0; top:0;
+  width:1.5rem; height:1.5rem; border-radius:50%; background:var(--line); color:var(--ink-2);
+  font-family:var(--font-head); font-size:.78rem; font-weight:600; display:flex; align-items:center; justify-content:center;}
+
+footer{margin-top:3.5rem; padding-top:1.5rem; border-top:1px solid var(--line); font-size:.8rem; color:var(--ink-2);}
+a{color:var(--series-1);}
+</style>
+
+<div class="wrap">
+
+  <h1>椎間盤突出分類：AUC 漲上去之後，哪些是真的</h1>
+  <p class="lede">用 SPIDER MRI 分割遮罩算幾何特徵，配合簡單分類器判讀椎間盤突出。這篇文章整理 v1 到 v9
+  的 AUC 演進、一次「修正量測偏誤反而讓準確度下降」的誠實轉折，以及最後補上統計檢定後，7 組「看起來有幫助」
+  的改動裡，到底有幾組禁得起考驗。</p>
+  <div class="meta">
+    <span class="pill">SPIDER MRI，218 位病人</span>
+    <span class="pill">1361 個椎間盤層級</span>
+    <span class="pill">教學練習，非臨床工具</span>
+  </div>
+
+  <h2>想回答的問題</h2>
+  <p>椎間盤突出（disc herniation）是下背痛常見病因之一。SPIDER 資料集提供官方的椎體／椎間盤／脊椎管分割遮罩，
+  但沒有拆出「椎間盤本體」跟「後方結構」，更沒有任何髖/脊椎子結構的額外標註。這篇練習想知道：
+  <strong>只靠這些既有的分割遮罩算幾何特徵（不訓練深度學習模型），能不能判斷椎間盤是否突出？</strong>
+  過程中又加了 MRI 訊號強度跟 texture 特徵，想知道這些是不是真的在讀「突出」，還是在讀別的東西。</p>
+
+  <h2>AUC 一路怎麼變化</h2>
+  <p>下面是逐版本的 AUC 變化，每一步都對應一個具體的方法改動——但不是每一步都是「進步」，
+  其中一次下降反而是最誠實的一次發現。</p>
+
+  <div class="card">
+    <p class="card-title">AUC 版本演進（Logistic Regression）</p>
+    <p class="card-sub">v3→v4 那次下降不是退步，是移除了一個偽訊號——見下方說明</p>
+    <svg class="chart" id="chart-auc-evo" viewBox="0 0 680 280"></svg>
+  </div>
+
+  <div class="callout">
+    <h4>v3 → v4：AUC 下降，但模型變誠實了</h4>
+    <p>v3 排除 20 位序列幾何不符的病人後，AUC 從 0.674 升到 0.723。但 v3 版的 <code>disc_height_mm</code>
+    直接沿影像 z 軸量測，而 L5/S1 這個層級的椎間盤平面本來就比其他層級更傾斜，導致它的「高度」被系統性拉大——
+    剛好 L5/S1 又是這批資料裡突出比例最高的層級，所以這個測量偏誤意外變成了「這是不是 L5/S1」的代理訊號。
+    v4 用 PCA 校正成真正的解剖學厚度後，這個偽訊號消失，AUC 降到 0.705——這不是方法變差，是移除了一個
+    看起來有幫助、其實不誠實的訊號來源。</p>
+  </div>
+
+  <h2>補回真訊號：v5 的躍進</h2>
+  <p>v4 誠實移除的「層級代理」訊號，v5 改用乾淨、顯式的 <code>ivd_label</code>（椎間盤層級）特徵重新加回來，
+  AUC 從 0.705 跳到 0.852。這次躍進很大，必須先確認不是捷徑或資料洩漏。</p>
+
+  <div class="card">
+    <p class="card-title">突出陽性率依椎間盤層級分布</p>
+    <p class="card-sub">L4/5（層級 2）陽性率最高，層級 7-9 完全沒有陽性案例——跟臨床文獻「下腰椎突出最常見」完全吻合</p>
+    <svg class="chart" id="chart-level-rate" viewBox="0 0 680 260"></svg>
+    <div class="legend">
+      <span class="key"><span class="swatch" style="background:var(--series-1)"></span>陽性率</span>
+    </div>
+  </div>
+
+  <div class="callout good">
+    <h4>這是真實的解剖學關聯，不是測量偏誤</h4>
+    <p>陽性率隨層級由下往上單調遞減，最高的是 L4/5（16.2%），不是直覺上的 L5/S1（9.1%）——這個梯度
+    跟真實臨床文獻描述的「腰椎椎間盤突出絕大多數發生在 L4/5、L5/S1」完全吻合。但也正因為 <code>ivd_label</code>
+    這種「在哪一節」的先驗資訊，在真實臨床情境裡醫生問診時可能就已經知道，不完全算是「從影像裡讀出來」的能力——
+    下面統計檢定那張圖會把這兩種訊號盡量拆開看。</p>
+  </div>
+
+  <h2>v9：補上統計檢定後，到底有幾組改動是真的</h2>
+  <p>v6 的訊號強度特徵、v8 的 GLCM texture 特徵，都只看 AUC 點估計的變化，沒有檢定支撐。v9 補上
+  病患層級 bootstrap 95% CI 跟 DeLong's test，7 組比較一起做 Holm-Bonferroni 校正。</p>
+
+  <div class="card">
+    <p class="card-title">6 組特徵集 × 模型的 AUC（95% CI）</p>
+    <p class="card-sub">誤差棒是病患層級 bootstrap 95% CI；標記 ★ 的那組，是 7 組 DeLong's test 比較裡唯一校正後仍顯著的——而且是下降</p>
+    <svg class="chart" id="chart-ci" viewBox="0 0 680 300"></svg>
+    <div class="legend">
+      <span class="key"><span class="swatch" style="background:var(--series-1)"></span>Logistic Regression</span>
+      <span class="key"><span class="swatch" style="background:var(--series-2)"></span>Random Forest</span>
+    </div>
+  </div>
+
+  <div class="callout critical">
+    <h4>7 組比較，校正後只有 1 組顯著——而且是變差</h4>
+    <p>Holm-Bonferroni 校正後，唯一顯著的是「LR：僅幾何 vs ＋訊號強度」，<strong>ΔAUC = -0.006，
+    adjusted p = 0.0244</strong>——加了訊號特徵後顯著變差，不是變好。其餘 6 組（所有「加 GLCM」的比較、
+    所有 RF 的比較、L1 vs L2 特徵選擇）校正後都不顯著，代表前面敘述過的 AUC 差異（0.831→0.839→0.837 這類）
+    大多落在抽樣雜訊範圍內，不能當作「這組特徵真的有幫助」的證據。</p>
+  </div>
+
+  <h2>訊號強度與 texture 特徵：量到的是退化，不是突出</h2>
+  <p>v6 的訊號強度特徵、v8 的 GLCM texture 特徵，雖然對「突出」分類沒有一致提升，但拿去跟
+  Pfirrmann 退化分級（1-5 分）比對，兩者都呈現清楚的單調關係——證明特徵抓取方法本身是對的，
+  只是量到的是另一個臨床概念。</p>
+
+  <div class="card">
+    <p class="card-title">Pfirrmann 退化分級 vs 椎間盤訊號強度比值</p>
+    <p class="card-sub">退化程度越高，椎間盤 T2 訊號相對腦脊髓液（CSF）越低——跟放射科對「退化椎間盤脫水、訊號下降」的認知完全吻合</p>
+    <svg class="chart" id="chart-pfirrmann" viewBox="0 0 680 260"></svg>
+    <div class="legend">
+      <span class="key"><span class="dot" style="background:var(--series-1)"></span>disc_signal_ratio_to_csv</span>
+    </div>
+  </div>
+
+  <h2>這代表什麼</h2>
+  <p><strong>這條「分割遮罩算幾何特徵＋簡單分類器」的流程走得通，AUC 0.852 不是全無訊號，
+  但距離「臨床篩檢工具」還很遠。</strong>最佳模型 PPV 僅 15.1%，規則式門檻法幾乎無鑑別力；
+  更重要的是，統計檢定誠實地告訴我們：這一路加的新特徵（訊號強度、GLCM texture），
+  沒有一組真正禁得起校正後的顯著性檢定——AUC 的提升大多是雜訊，真正站得住腳的訊號主要來自
+  幾何特徵本身跟顯式的椎間盤層級資訊，而層級資訊裡又有一部分其實是臨床先驗，不是影像判讀能力。</p>
+  <p>這整個過程最重要的教訓：<strong>AUC 數字本身會騙人</strong>——v3→v4 那次下降證明了「改動讓數字變差」
+  不代表方法變差，可能是移除了偽訊號；v9 的統計檢定則證明「改動讓數字變好」也不能照單全收，
+  沒有信賴區間跟顯著性檢定，看不出來那個提升是真的還是雜訊。跟 <code>spine_screw_practice</code>／
+  <code>hip_joint_practice</code> 系列一致的教訓：數字背後的訊號從哪裡來，比數字本身更重要。</p>
+
+  <footer>
+    <p>資料來源：SPIDER（van der Graaf et al., Scientific Data 2024，CC BY 4.0，Zenodo 10.5281/zenodo.10159290）。
+    完整程式碼、方法細節與誠實記錄見本 repo README／CHANGELOG。</p>
+  </footer>
+
+</div>
+
+<div class="tooltip" id="tooltip"></div>
+
+<script>
+(function(){
+  'use strict';
+
+  var tooltip = document.getElementById('tooltip');
+  function showTip(evt, html){
+    tooltip.innerHTML = '';
+    var parts = Array.isArray(html) ? html : [html];
+    parts.forEach(function(p, i){
+      if (i>0) tooltip.appendChild(document.createElement('br'));
+      tooltip.appendChild(document.createTextNode(p));
+    });
+    tooltip.classList.add('show');
+    moveTip(evt);
+  }
+  function moveTip(evt){
+    tooltip.style.left = evt.pageX + 'px';
+    tooltip.style.top = evt.pageY + 'px';
+  }
+  function hideTip(){ tooltip.classList.remove('show'); }
+
+  function svgEl(tag, attrs){
+    var el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (var k in attrs) el.setAttribute(k, attrs[k]);
+    return el;
+  }
+
+  // ---- AUC version-evolution bar chart ----
+  function renderAucEvo(svgId, data){
+    // data: [{label, auc, note}]
+    var svg = document.getElementById(svgId);
+    var W = 680, H = 280;
+    var margin = {top: 16, right: 16, bottom: 56, left: 44};
+    var plotW = W - margin.left - margin.right;
+    var plotH = H - margin.top - margin.bottom;
+    var yMin = 0.6, yMax = 0.9;
+
+    function yScale(v){ return margin.top + plotH - (v-yMin)/(yMax-yMin)*plotH; }
+    function xScale(i){ return margin.left + (i+0.5)/data.length*plotW; }
+
+    var ticks = [0.6,0.65,0.7,0.75,0.8,0.85,0.9];
+    ticks.forEach(function(v){
+      var y = yScale(v);
+      svg.appendChild(svgEl('line', {x1:margin.left, x2:margin.left+plotW, y1:y, y2:y, class:'grid-line'}));
+      var lbl = svgEl('text', {x:margin.left-8, y:y+4, 'text-anchor':'end', 'font-size':11});
+      lbl.textContent = v.toFixed(2);
+      svg.appendChild(lbl);
+    });
+
+    var barW = plotW/data.length*0.5;
+    var points = [];
+    data.forEach(function(d,i){
+      var x = xScale(i);
+      var y = yScale(d.auc);
+      var isDip = d.dip;
+      var rect = svgEl('rect', {
+        x:x-barW/2, y:y, width:barW, height:(margin.top+plotH-y), rx:3,
+        fill: isDip ? 'var(--warning)' : 'var(--series-1)', class:'bar'
+      });
+      rect.addEventListener('pointerenter', function(e){ showTip(e, [d.label, '<b>AUC '+d.auc.toFixed(3)+'</b>', d.note||'']); rect.classList.add('hovered'); });
+      rect.addEventListener('pointermove', moveTip);
+      rect.addEventListener('pointerleave', function(){ hideTip(); rect.classList.remove('hovered'); });
+      svg.appendChild(rect);
+
+      var vlbl = svgEl('text', {x:x, y:y-8, 'text-anchor':'middle', 'font-size':11, 'font-weight':600});
+      vlbl.textContent = d.auc.toFixed(3);
+      svg.appendChild(vlbl);
+
+      var xlbl = svgEl('text', {x:x, y:margin.top+plotH+18, 'text-anchor':'middle', 'font-size':11});
+      xlbl.textContent = d.label;
+      svg.appendChild(xlbl);
+      points.push([x,y]);
+    });
+
+    // connecting line
+    var pathD = points.map(function(p,i){ return (i===0?'M':'L')+p[0]+','+p[1]; }).join(' ');
+    svg.appendChild(svgEl('path', {d:pathD, fill:'none', stroke:'var(--ink-2)', 'stroke-width':1.5, 'stroke-dasharray':'4 3'}));
+
+    svg.appendChild(svgEl('line', {x1:margin.left, x2:margin.left+plotW, y1:margin.top+plotH, y2:margin.top+plotH, class:'axis-line'}));
+  }
+
+  // ---- simple bar chart with n annotation ----
+  function renderLevelRate(svgId, data){
+    // data: [{level, rate, n}]
+    var svg = document.getElementById(svgId);
+    var W = 680, H = 260;
+    var margin = {top: 14, right: 16, bottom: 36, left: 44};
+    var plotW = W - margin.left - margin.right;
+    var plotH = H - margin.top - margin.bottom;
+    var yMax = 20;
+
+    function yScale(v){ return margin.top + plotH - (v/yMax)*plotH; }
+    function xScale(i){ return margin.left + (i+0.5)/data.length*plotW; }
+
+    [0,5,10,15,20].forEach(function(v){
+      var y = yScale(v);
+      svg.appendChild(svgEl('line', {x1:margin.left, x2:margin.left+plotW, y1:y, y2:y, class:'grid-line'}));
+      var lbl = svgEl('text', {x:margin.left-8, y:y+4, 'text-anchor':'end', 'font-size':11});
+      lbl.textContent = v+'%';
+      svg.appendChild(lbl);
+    });
+
+    var barW = plotW/data.length*0.6;
+    data.forEach(function(d,i){
+      var x = xScale(i);
+      var y = yScale(d.rate);
+      var rect = svgEl('rect', {x:x-barW/2, y:y, width:barW, height:(margin.top+plotH-y), rx:3, fill:'var(--series-1)', class:'bar'});
+      rect.addEventListener('pointerenter', function(e){ showTip(e, ['ivd_label = '+d.level, '陽性率 <b>'+d.rate+'%</b>', 'n = '+d.n]); rect.classList.add('hovered'); });
+      rect.addEventListener('pointermove', moveTip);
+      rect.addEventListener('pointerleave', function(){ hideTip(); rect.classList.remove('hovered'); });
+      svg.appendChild(rect);
+      var xlbl = svgEl('text', {x:x, y:margin.top+plotH+18, 'text-anchor':'middle', 'font-size':11});
+      xlbl.textContent = d.level;
+      svg.appendChild(xlbl);
+    });
+    svg.appendChild(svgEl('text', {x:margin.left+plotW/2, y:H-4, 'text-anchor':'middle', 'font-size':11, 'font-weight':600}));
+    svg.appendChild(svgEl('line', {x1:margin.left, x2:margin.left+plotW, y1:margin.top+plotH, y2:margin.top+plotH, class:'axis-line'}));
+  }
+
+  // ---- CI bar chart ----
+  function renderCIChart(svgId, groups){
+    // groups: [{label, lr:{auc,lo,hi}, rf:{auc,lo,hi}, sig:bool}]
+    var svg = document.getElementById(svgId);
+    var W = 680, H = 300;
+    var margin = {top: 16, right: 16, bottom: 70, left: 44};
+    var plotW = W - margin.left - margin.right;
+    var plotH = H - margin.top - margin.bottom;
+    var yMin = 0.75, yMax = 0.92;
+
+    function yScale(v){ return margin.top + plotH - (v-yMin)/(yMax-yMin)*plotH; }
+
+    var yTicks = [0.75,0.80,0.85,0.90];
+    yTicks.forEach(function(v){
+      var y = yScale(v);
+      svg.appendChild(svgEl('line', {x1:margin.left, x2:margin.left+plotW, y1:y, y2:y, class:'grid-line'}));
+      var lbl = svgEl('text', {x:margin.left-8, y:y+4, 'text-anchor':'end', 'font-size':11});
+      lbl.textContent = v.toFixed(2);
+      svg.appendChild(lbl);
+    });
+
+    var groupW = plotW/groups.length;
+    groups.forEach(function(g, gi){
+      var gx = margin.left + gi*groupW + groupW/2;
+      [['lr','var(--series-1)','Logistic Regression'],['rf','var(--series-2)','Random Forest']].forEach(function(spec, si){
+        var d = g[spec[0]];
+        var x = gx + (si===0 ? -groupW*0.16 : groupW*0.16);
+        var yAuc = yScale(d.auc);
+        var yLo = yScale(d.lo), yHi = yScale(d.hi);
+        // CI whisker
+        var whisker = svgEl('line', {x1:x, x2:x, y1:yHi, y2:yLo, stroke:'var(--ink-2)', 'stroke-width':1.5});
+        svg.appendChild(whisker);
+        svg.appendChild(svgEl('line', {x1:x-5, x2:x+5, y1:yHi, y2:yHi, stroke:'var(--ink-2)', 'stroke-width':1.5}));
+        svg.appendChild(svgEl('line', {x1:x-5, x2:x+5, y1:yLo, y2:yLo, stroke:'var(--ink-2)', 'stroke-width':1.5}));
+        var dot = svgEl('circle', {cx:x, cy:yAuc, r:7, fill:spec[1], class:'bar', stroke:'var(--surface)', 'stroke-width':2});
+        dot.addEventListener('pointerenter', function(e){
+          showTip(e, [g.label+' · '+spec[2], 'AUC <b>'+d.auc.toFixed(3)+'</b>', '95% CI ['+d.lo.toFixed(3)+', '+d.hi.toFixed(3)+']']);
+        });
+        dot.addEventListener('pointermove', moveTip);
+        dot.addEventListener('pointerleave', hideTip);
+        svg.appendChild(dot);
+      });
+      if (g.sig){
+        var starY = yScale(yMax) - 2;
+        var star = svgEl('text', {x:gx, y:margin.top-2, 'text-anchor':'middle', 'font-size':15, fill:'var(--critical)', 'font-weight':700});
+        star.textContent = '★';
+        svg.appendChild(star);
+      }
+      var lines = g.label.split('\n');
+      lines.forEach(function(line, li){
+        var xlbl = svgEl('text', {x:gx, y:margin.top+plotH+18+li*14, 'text-anchor':'middle', 'font-size':11});
+        xlbl.textContent = line;
+        svg.appendChild(xlbl);
+      });
+    });
+
+    svg.appendChild(svgEl('line', {x1:margin.left, x2:margin.left+plotW, y1:margin.top+plotH, y2:margin.top+plotH, class:'axis-line'}));
+  }
+
+  // ---- Pfirrmann line chart ----
+  function renderPfirrmann(svgId, data){
+    // data: [{grade, value}]
+    var svg = document.getElementById(svgId);
+    var W = 680, H = 260;
+    var margin = {top: 16, right: 24, bottom: 36, left: 50};
+    var plotW = W - margin.left - margin.right;
+    var plotH = H - margin.top - margin.bottom;
+    var yMin = -1.4, yMax = 0.6;
+
+    function yScale(v){ return margin.top + plotH - (v-yMin)/(yMax-yMin)*plotH; }
+    function xScale(i){ return margin.left + i/(data.length-1)*plotW; }
+
+    [-1.2,-0.8,-0.4,0,0.4].forEach(function(v){
+      var y = yScale(v);
+      svg.appendChild(svgEl('line', {x1:margin.left, x2:margin.left+plotW, y1:y, y2:y, class:'grid-line'}));
+      var lbl = svgEl('text', {x:margin.left-8, y:y+4, 'text-anchor':'end', 'font-size':11});
+      lbl.textContent = v.toFixed(1);
+      svg.appendChild(lbl);
+    });
+    var zy = yScale(0);
+    svg.appendChild(svgEl('line', {x1:margin.left, x2:margin.left+plotW, y1:zy, y2:zy, class:'ref-line'}));
+
+    var points = data.map(function(d,i){ return [xScale(i), yScale(d.value)]; });
+    var pathD = points.map(function(p,i){ return (i===0?'M':'L')+p[0]+','+p[1]; }).join(' ');
+    svg.appendChild(svgEl('path', {d:pathD, fill:'none', stroke:'var(--series-1)', 'stroke-width':2}));
+
+    data.forEach(function(d,i){
+      var x = xScale(i), y = yScale(d.value);
+      var dot = svgEl('circle', {cx:x, cy:y, r:6, fill:'var(--series-1)', stroke:'var(--surface)', 'stroke-width':2, class:'bar'});
+      dot.addEventListener('pointerenter', function(e){ showTip(e, ['Pfirrmann grade '+d.grade, '<b>'+d.value.toFixed(3)+'</b>']); });
+      dot.addEventListener('pointermove', moveTip);
+      dot.addEventListener('pointerleave', hideTip);
+      svg.appendChild(dot);
+      var xlbl = svgEl('text', {x:x, y:margin.top+plotH+18, 'text-anchor':'middle', 'font-size':11});
+      xlbl.textContent = 'Grade '+d.grade;
+      svg.appendChild(xlbl);
+    });
+
+    svg.appendChild(svgEl('line', {x1:margin.left, x2:margin.left+plotW, y1:margin.top+plotH, y2:margin.top+plotH, class:'axis-line'}));
+  }
+
+  // ---- real reported numbers from README/CHANGELOG ----
+  renderAucEvo('chart-auc-evo', [
+    {label:'v1-v2', auc:0.674, note:'連通元件分析，幾乎未改變判讀準確度'},
+    {label:'v3', auc:0.723, note:'排除 20 位序列幾何不符的病人'},
+    {label:'v4', auc:0.705, dip:true, note:'PCA 傾斜角校正真實厚度，移除了一個偽訊號（見下方說明）'},
+    {label:'v5', auc:0.852, note:'補回顯式層級特徵＋脊椎管壓迫深度＋局部突出比例'},
+    {label:'v6', auc:0.846, note:'加入 T2 訊號強度特徵'},
+    {label:'v7', auc:0.854, note:'L1 特徵選擇，9/21 個特徵打平 L2'},
+    {label:'v8', auc:0.855, note:'加入 GLCM texture 特徵'}
+  ]);
+
+  renderLevelRate('chart-level-rate', [
+    {level:1,rate:9.1,n:198},{level:2,rate:16.2,n:198},{level:3,rate:5.1,n:198},
+    {level:4,rate:2.0,n:198},{level:5,rate:0.5,n:198},{level:6,rate:0.5,n:197},
+    {level:7,rate:0,n:124},{level:8,rate:0,n:43},{level:9,rate:0,n:8}
+  ]);
+
+  renderCIChart('chart-ci', [
+    {label:'僅幾何', lr:{auc:0.852,lo:0.814,hi:0.885}, rf:{auc:0.831,lo:0.794,hi:0.865}, sig:false},
+    {label:'＋訊號\n強度(v6)', lr:{auc:0.846,lo:0.807,hi:0.879}, rf:{auc:0.839,lo:0.802,hi:0.874}, sig:true},
+    {label:'＋訊號＋\nGLCM(v8)', lr:{auc:0.855,lo:0.816,hi:0.887}, rf:{auc:0.837,lo:0.800,hi:0.871}, sig:false}
+  ]);
+
+  renderPfirrmann('chart-pfirrmann', [
+    {grade:1, value:0.357},{grade:2, value:-0.024},{grade:3, value:-0.169},
+    {grade:4, value:-0.659},{grade:5, value:-1.174}
+  ]);
+})();
+</script>
