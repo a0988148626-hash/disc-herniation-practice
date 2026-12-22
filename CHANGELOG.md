@@ -25,6 +25,12 @@ that history, not a replacement for it.
   `scripts/classify.py` and the geometry/signal/texture feature functions in
   `scripts/extract_features.py`) and a GitHub Actions CI workflow.
 - Added `LICENSE` (MIT).
+- Added a JOSS submission draft (`paper/paper.md`, `paper/paper.bib`),
+  covering the geometric-feature pipeline, the statistical-testing
+  methodology, and the confounded disc-height measurement story described
+  above. Submission itself is blocked on JOSS's six-months-of-public-history
+  requirement (this repository only went public on 2026-12-20), not on the
+  paper's content.
 
 ## v8 — GLCM texture features
 
