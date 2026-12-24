@@ -31,6 +31,17 @@ that history, not a replacement for it.
   above. Submission itself is blocked on JOSS's six-months-of-public-history
   requirement (this repository only went public on 2026-12-20), not on the
   paper's content.
+- Published a tagged release and enabled Zenodo archival, making the
+  repository public
+  ([10.5281/zenodo.25454522](https://doi.org/10.5281/zenodo.25454522)).
+- Added `reports/results_explainer.html`, an interactive chart article
+  covering this project's own version history (AUC evolution v1-v9,
+  the v5 level-feature jump, the v9 DeLong's-test/Holm-Bonferroni
+  significance results, and the Pfirrmann-vs-signal-ratio relationship),
+  in the same style as the `spine_screw_practice` sister project's own
+  explainer article. A follow-up commit fixed a missing
+  `<meta charset="utf-8">` tag that was causing Traditional Chinese text
+  to render as mojibake in some viewing contexts.
 
 ## v8 — GLCM texture features
 
