@@ -4,7 +4,8 @@ GitHub（public）：<https://github.com/a0988148626-hash/disc-herniation-practi
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25454522.svg)](https://doi.org/10.5281/zenodo.25454522)
 （每個 GitHub release 都會由 Zenodo 自動存檔並各自分配一個 DOI；上面這個徽章永遠
-指向最新的 release，見 `CHANGELOG.md`／Releases 頁面的版本歷史。）
+指向最新的 release，見 `CHANGELOG.md`／Releases 頁面的版本歷史。這個 repo 目前
+正朝 JOSS 投稿的「公開開發滿 6 個月」門檻累積紀錄中，見 `paper/paper.md`。）
 
 含圖表的總結報告（涵蓋這個專案與 Spine_Screw_Practice 兩個練習專案的進展）：
 [`reports/clinical_value_report.html`](reports/clinical_value_report.html)（下載後用瀏覽器開啟）
